@@ -150,18 +150,19 @@
       if (seen[name]) name = `${name}_${++seen[name]}`; else seen[name] = 1;
       const values = body.map((r) => r[i]);
       const nonBlank = values.filter((v) => !App.isBlank(v));
-      if (!nonBlank.length && App.isBlank(hdr[i])) continue; // fully empty column
+      const rs = src.remote && src.remote.stats && src.remote.stats[i];   // desktop edition: exact counts over the whole table (the JS side only holds a sample)
+      if (!(rs ? rs.nonBlank : nonBlank.length) && App.isBlank(hdr[i])) continue; // fully empty column
       const uniq = new Set(nonBlank.slice(0, 20000).map((v) => (v instanceof Date ? v.getTime() : v)));
       const col = {
-        name, idx: i, nonBlank: nonBlank.length, unique: uniq.size,
+        name, idx: i, nonBlank: rs ? rs.nonBlank : nonBlank.length, unique: rs ? rs.unique : uniq.size,
         sample: nonBlank.slice(0, 3),
       };
       col.type = I.detectType(values, name);
-      col.role = I.guessRole(col, body.length);
+      col.role = I.guessRole(col, src.remote ? src.remote.nRows : body.length);
       if (prev[name]) { col.type = prev[name].type; col.role = prev[name].role; col.block = prev[name].block; }
       src.columns.push(col);
     }
-    src.nRows = body.length;
+    src.nRows = src.remote ? src.remote.nRows : body.length;
     I.refreshFormat(src, !!keepDefs);
     src.typed = null;
   };

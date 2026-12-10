@@ -139,6 +139,7 @@
   E.wiwMap = (siteDs, items, waferCol) => {
     const out = new Map();
     for (const d of siteDs || []) {
+      if (d.wiw) { for (const it of items) if (d.wiw.has(it.name) && !out.has(it.name)) out.set(it.name, d.wiw.get(it.name)); continue; }   // desktop edition: precomputed in Python
       const wc = (d.columns.find((c) => c.role === 'wafer') || {}).name || waferCol;
       for (const it of items) {
         if (!d.columns.some((c) => c.name === it.name) || out.has(it.name)) continue;

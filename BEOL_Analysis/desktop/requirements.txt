@@ -1,0 +1,4 @@
+polars>=1.20
+fastexcel>=0.14
+pywebview>=5.0
+pyinstaller>=6.6

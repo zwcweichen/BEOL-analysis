@@ -8,7 +8,7 @@
   const E = App.rptEngine, RU = App.rules;
   const S = (App.rpt = { file: '', src: null, dsRaw: null, ds: null, siteDs: [], links: [], cfg: null, res: null, siteLevel: false, grain: 'wafer', mode: 'wat',
     hl: { wat: 0, inline: 0 }, ov: 'mean', dens: 'auto', rowf: { abn: false, layers: [] }, hlf: { lv: 'all', group: '' }, collapsed: new Set(), trend: { mode: 'abn', x: 'seq', by: '' }, corr: { y: null, x: null, group: '全部' }, qt: { mode: 'abn' } });
-  App.VERSION = '3.14';
+  App.VERSION = '3.15';
   /** 知識庫建議開關（預設關）：關 = 建議檢查只列資料能互相對照的 item（同層／鄰層 inline、WAT、yield、機台），不給物理原因；開 = 加上知識庫的檢查與機制 */
   S.kbOn = !!App.store.get('rpt-kb-on', false);
   const $ = (id) => document.getElementById(id);
@@ -57,7 +57,8 @@
       document.body.insertAdjacentHTML('afterbegin', '<div style="padding:12px;background:#fde6d6;color:#9a3412">無法載入程式庫（SheetJS／Plotly）。lite 版需要能連到 cdn.jsdelivr.net；請改用完整版 BEOL_Report.html。</div>');
       return;
     }
-    $('ver').textContent = 'v' + App.VERSION;
+    $('ver').textContent = 'v' + App.VERSION + (App.remote && App.remote.on ? ' · 桌面版' : '');
+    S.loadFile = loadFile;   // used by remote.js (native file dialog)
     $('file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
     $('kbFile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) kbImport(f); });
     $('file2').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) linkFile(f); });
@@ -198,7 +199,7 @@
       if (S.siteLevel && !siteDs.length) S.siteDs = [ds];      // wide by-site table → within-wafer stats from the table itself
       S.grain = 'wafer';
       applyGrain();
-      $('fileChip').textContent = `${file.name} · ${ds.rows.length.toLocaleString()} 列`;
+      $('fileChip').textContent = src.remote ? `${file.name} · ${src.remote.nRows.toLocaleString()} 列${ds.rows.length !== src.remote.nRows ? `（${ds.rows.length.toLocaleString()} 片）` : ''}` : `${file.name} · ${ds.rows.length.toLocaleString()} 列`;
       $('fileChip').classList.add('ok');
       App.toast(`已讀取 ${file.name}`, 'ok');
       renderMods();

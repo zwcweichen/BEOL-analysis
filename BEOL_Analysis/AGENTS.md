@@ -1,7 +1,7 @@
 # BEOL_Analysis：Agent 接手文件
 
 > 給接手的 AI agent（或工程師）閱讀。讀完這份就能繼續開發，不必回頭看對話紀錄。
-> 版本：BEOL 分析戰報 **v3.14**（2026-11-10）。P1、P2 完成；**P3 結案回饋暫緩**（使用者決定）。主線：分析與戰報產出、使用者只提供資料的體驗。
+> 版本：BEOL 分析戰報 **v3.15**（2026-12-11，新增桌面版 `desktop/`，見 0.2）。P1、P2 完成；**P3 結案回饋暫緩**（使用者決定）。主線：分析與戰報產出、使用者只提供資料的體驗。
 
 ---
 
@@ -71,6 +71,27 @@ A 開發／製程整合主管 → B 使用者模擬（每版產 1～2 份**新**
 | `P_items100.csv`、`R_10k.csv`、`Q_100k.csv` | 100 item 畫廊欄數研究；1 萬／10 萬片 x 軸刻度；CSV 匯入 |
 
 ---
+
+### 0.2 桌面版（desktop/，v3.15 起，2026-12-11）
+
+**為什麼**：瀏覽器讀不動大檔（SheetJS 解壓＋每格一個物件；實例：約 100 MB、30 幾欄的 xlsx 匯入後 0 列、欄位空白）。使用者決定做成 exe 取代 HTML，方案是 **pywebview ＋ 現有前端**：介面仍是同一份 `BEOL_Report.html`，只把「讀檔 → 每片一列的資料表」換成 Python。
+
+| 檔案 | 作用 |
+|---|---|
+| `desktop/beol_desktop/data.py` | fastexcel（calamine）以**原生型別**讀 xlsx（不可全部讀成文字：1e-12 等級的數值會變成 0）；CSV 全文字；表頭列偵測（`detectHeaderRow` 的 Python 版）；欄位統計 |
+| `desktop/beol_desktop/build.py` | `transform.js` 的 `fromWide`／`fromLong`、`E.toWafer`、`E.wiwMap` 的 Polars 版；只回傳 wafer 層級寬表＋片內 σ＋spec |
+| `desktop/beol_desktop/server.py` | 只聽 127.0.0.1 的小服務：`/`（HTML，注入一次性金鑰）、`/api/pick`、`/api/upload`、`/api/open`、`/api/stats`、`/api/build`、`/api/job`、`/api/file`；只讀使用者選過的路徑 |
+| `desktop/beol_desktop/app.py` | 進入點：pywebview 視窗（WebView2），失敗則改用預設瀏覽器；`--browser`、`--no-ui` |
+| `src/report/remote.js` | 前端接口：頁面由本機服務提供時覆寫 `E.load`；`file://` 開啟時完全不作用 |
+| `desktop/build_desktop.py` | 更新介面＋PyInstaller 打包（`--onefile`、`--html`） |
+| `desktop/tests/parity.py`、`bigfile.py` | 同一檔案 JS 路徑 vs Python 路徑逐格比對；大檔端到端 |
+
+- **分工**：欄位型別、角色、block 仍由 JS 的 `importer.js` 用前 3000 列判斷（規則只有一份），Python 提供全表的 nonBlank／unique；定義送回 Python 套用到全表。
+- **小檔（< 8 MB）在桌面版仍走原本的 JS 路徑**（by-site 粒度、徑向分布等 site 層級功能完整）；≥ 8 MB 走 Python。`?engine=py|js` 可強制（測試用）。
+- **Python 路徑目前的限制（第二階段）**：只回傳 wafer 層級，所以「by Site value」粒度與徑向分布圖不可用；寬表 by-site 超過 15 萬列才在 Python 壓成每片一列，wafer 欄由 Python 依角色挑（之後在設定頁改 Wafer ID 欄不會重算）；「連結資料」的第二個檔仍由瀏覽器讀；K-shift、因子掃描等運算仍在 JS（輸入已是每片一列）。
+- **驗證（2026-12-11，Linux 容器）**：parity 7 份範例檔全過（wafer 表逐格、片內 σ、spec、autoConfig、findings）；295 MB／100 萬列 × 30 欄 by-site xlsx 17.6 秒出戰報，Python 尖峰約 2.3 GB；PyInstaller onedir 在 Linux 建置並啟動成功。**未驗證**：Windows 上的 pywebview 視窗與原生選檔、Windows 打包；`e2e_report.js`／`e2e_variants.js`／`shot_items.js` 在這次修改後尚未重跑。
+- **一鍵打包**：`make_BEOL_Desktop.py`（由 `tools/pack_desktop.py` 產生，內嵌 desktop 原始碼與 BEOL_Report.html）：寫出 `BEOL_Desktop_src/` → `python -m pip` 安裝缺少的套件 → PyInstaller（預設 `--onefile`）→ 啟動 exe；版本相同時直接啟動。改過 desktop/ 或 src/ 後要重跑 pack_desktop.py。2026-12-11 使用者在 Windows 確認視窗可開；選檔篩選字串不可含 `/`（pywebview 限制，已修）。
+- **產生器**：`tools/pack_beol.py` 的 FILES 已加入 `remote.js` 與 `desktop/`；`make_BEOL_Analysis*.py` 需在本機重跑 `python tools/pack_beol.py` 才會更新。
 
 ## 1. 專案在做什麼
 
