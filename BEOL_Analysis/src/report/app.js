@@ -98,6 +98,25 @@
     if (t === 'prep') renderPrep();
   }
 
+  // ================================================================ v3.15 fluid layout: draggable divider between the light table and the HL pane
+  S.splitW = App.store.get('rpt-split', null);
+  function bindSplit(el) {
+    const sp = el.querySelector('#ovSplit'), dash = el.querySelector('.dash'); if (!sp || !dash) return;
+    const ov = dash.querySelector('.pane.ov'), hp = dash.querySelector('.pane.hl');
+    let raf = 0;
+    const reflow = () => { raf = 0; if (hp) { hp.classList.toggle('narrow', hp.clientWidth < 700); hp.querySelectorAll('.js-plotly-plot').forEach((p) => { try { Plotly.Plots.resize(p); } catch (e) { /* not drawn yet */ } }); } };
+    const setW = (w) => { const max = Math.max(320, dash.clientWidth - 14 - 360); w = Math.round(Math.min(max, Math.max(300, w))); dash.style.setProperty('--ovw', w + 'px'); dash.classList.add('split'); S.splitW = w; if (!raf) raf = requestAnimationFrame(reflow); };
+    if (S.splitW) setW(S.splitW);   // clamp a saved width to the current window
+    sp.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); sp.setPointerCapture(e.pointerId); sp.classList.add('drag'); document.body.classList.add('col-resizing');
+      const x0 = e.clientX, w0 = ov.getBoundingClientRect().width;
+      const move = (ev) => setW(w0 + ev.clientX - x0);
+      const up = () => { sp.removeEventListener('pointermove', move); sp.removeEventListener('pointerup', up); sp.removeEventListener('pointercancel', up); sp.classList.remove('drag'); document.body.classList.remove('col-resizing'); App.store.set('rpt-split', S.splitW); reflow(); };
+      sp.addEventListener('pointermove', move); sp.addEventListener('pointerup', up); sp.addEventListener('pointercancel', up);
+    });
+    sp.addEventListener('dblclick', () => { S.splitW = null; App.store.set('rpt-split', null); dash.classList.remove('split'); dash.style.removeProperty('--ovw'); requestAnimationFrame(reflow); });
+  }
+
   // ================================================================ module switch
   const hasKind = (k) => !!S.cfg && S.cfg.items.some((i) => i.on && i.kind === k);
   function renderMods() {
@@ -206,7 +225,7 @@
       if (validMsg()) { busy(''); renderSetup(); showTab('setup'); App.toast('部分欄位需要確認，請檢查設定', 'err'); }
       else { await progress('stats', null, file); await generate(); }
       console.info(`load ${file.name}: ${Math.round(performance.now() - t0)} ms`);
-    } catch (e) { console.error(e); App.toast(`讀取失敗：${e.message}`, 'err'); } finally { busy(''); $('busy').classList.remove('prog'); }
+    } catch (e) { if (e.cancelled) App.toast(e.message); else { console.error(e); App.toast(`讀取失敗：${e.message}`, 'err'); } } finally { busy(''); $('busy').classList.remove('prog'); }
   }
   function applyGrain() { S.dsBase = S.siteLevel && S.grain === 'wafer' ? E.toWafer(S.dsRaw, S.cfg.waferCol) : S.dsRaw; applyPrep(); }
   // ================================================================ v3.2 data pre-processing (duplicates / unit scale / extreme outliers) — system warns, user confirms
@@ -428,6 +447,7 @@
             <a href="#" data-unlink="${esc(l.label)}" class="small">移除</a></div>`).join('')}</div></div>` : ''}
         <div class="frow"><label></label><div><button class="btn sm" data-link2>＋ 連結另一個檔案</button></div></div>
         <div class="frow"><label>工作表</label><select id="sSheet">${opt(S.src.sheetNames, S.src.sheet)}</select></div>
+        ${S.src.remote && S.src.remote.picked ? `<div class="frow"><label>載入欄位</label><div>${S.src.remote.picked.chosen.toLocaleString()} / ${S.src.remote.picked.total.toLocaleString()} 欄 <button class="btn sm" id="sRepick" title="這張表很大，只載入了勾選的欄位；可重新選擇（會再讀一次檔案）">重新選擇欄位</button></div></div>` : ''}
         <div class="frow"><label>資料粒度</label><div><span class="seg"><button data-grain="wafer" class="${S.grain === 'wafer' ? 'on' : ''}">by Wafer mean（每片一列）</button><button data-grain="site" class="${S.grain === 'site' ? 'on' : ''}" ${S.siteLevel ? '' : 'disabled title="資料已經是每片一列"'}>by Site value</button></span></div></div>
         <h3 style="margin-top:18px"><em>3</em>欄位</h3>
         <div class="frow"><label>Wafer ID *</label><select id="sWafer">${opt(text, c.waferCol)}</select></div>
@@ -456,6 +476,7 @@
       </div>
       <div class="go"><button class="btn primary" id="sGo">產生戰報 →</button><span class="${vm ? '' : 'muted'} small" style="color:${vm ? 'var(--o)' : ''}">${esc(vm || '設定完成')}</span></div>`;
     $('sSheet').onchange = (e) => loadFile(S._file, e.target.value);
+    if ($('sRepick')) $('sRepick').onclick = () => App.remote.repick();
     host.querySelectorAll('[data-unlink]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); unlink(a.dataset.unlink); }));
     const lb = host.querySelector('[data-link2]'); if (lb) lb.onclick = () => $('file2').click();
     host.querySelectorAll('[data-grain]').forEach((b) => (b.onclick = () => { S.grain = b.dataset.grain; applyGrain(); renderSetup(); }));
@@ -1030,11 +1051,12 @@ ${linkChip()}</div>`;
         <div class="kcs">${countPills(mode)}</div></div>
         <div class="meta">資料：${esc(S.file)}<br>${r.dateRange ? `期間：${d(r.dateRange[0])} ～ ${d(r.dateRange[1])}<br>` : ''}wafer 數：${Object.entries(r.nWafer).map(([k, v]) => `${esc(k)} ${v.toLocaleString()}`).join('、')}</div></div>
       ${ctrlBar()}
-      <div class="dash ${stack ? 'stack' : ''}">
+      <div class="dash ${stack ? 'stack' : `has-split${S.splitW ? ' split' : ''}`}" ${!stack && S.splitW ? `style="--ovw:${S.splitW}px"` : ''}>
         <section class="pane ov"><div class="pane-h"><b>點燈表</b><span class="muted small">${its.length} item${c.groupCol ? ` × ${r.groups.length} ${esc(c.groupCol)}` : ''}${multiCip(c) ? ` × ${c.cips.length} CIP` : ''}</span><span class="spacer"></span>${ovToggle}
             <span class="seg sm" title="密度：自動依欄數決定；熱圖模式綠格只顯示顏色，數字在滑鼠提示"><button data-dens="auto" class="${S.dens === 'auto' ? 'on' : ''}">自動</button><button data-dens="normal" class="${S.dens === 'normal' ? 'on' : ''}">標準</button><button data-dens="compact" class="${S.dens === 'compact' ? 'on' : ''}">緊湊</button><button data-dens="heat" class="${S.dens === 'heat' ? 'on' : ''}">熱圖</button></span></div>
-          ${its.length > 8 || layers.length > 2 ? `<div class="ov-f"><span class="chip ${S.rowf.abn ? 'on' : ''}" data-rabn="1">只看異常 item（${nAbnRows}）</span>${layers.length > 1 ? `<span class="lab">層別</span>${layers.map((L) => `<span class="chip ${S.rowf.layers.includes(L) ? 'on' : ''}" data-rlayer="${esc(L)}">${esc(L)}</span>`).join('')}` : ''}</div>` : ''}
+          ${its.length > 8 || layers.length > 2 ? `<div class="ov-f"><span class="chip ${S.rowf.abn ? 'on' : ''}" data-rabn="1">只看異常 item（${nAbnRows}）</span>${layers.length > 1 ? `<span class="lyrs"><span class="lab">層別</span>${layers.map((L) => `<span class="chip ${S.rowf.layers.includes(L) ? 'on' : ''}" data-rlayer="${esc(L)}">${esc(L)}</span>`).join('')}</span>` : ''}</div>` : ''}
           <div class="ov-body">${lightTable(mode, view, dens) || '<div class="empty" style="padding:30px">篩選後沒有 item</div>'}</div></section>
+        ${stack ? '' : '<div class="splitter" id="ovSplit" title="拖曳調整左右寬度；按兩下恢復自動"></div>'}
         <section class="pane hl"><div class="pane-h"><b>異常 HL</b><span class="muted small">${fs.length ? `橘 ${fs.filter((f) => lvOf(f) === 'orange').length} · 黃 ${fs.filter((f) => lvOf(f) === 'yellow').length}` : ''}</span><span class="spacer"></span>
             ${fs.length > 6 ? `<span class="chips">${[['all', `全部 ${fs.length}`], ['orange', `橘 ${fs.filter((f) => lvOf(f) === 'orange').length}`], ['yellow', `黃 ${fs.filter((f) => lvOf(f) === 'yellow').length}`]].map(([k, l]) => `<span class="chip ${S.hlf.lv === k ? 'on' : ''}" data-hlv="${k}">${l}</span>`).join('')}</span>
               ${r.groups.length > 1 ? `<select id="hlG" class="sm"><option value="">全部 ${esc(c.groupCol)}</option>${r.groups.map((g) => `<option ${S.hlf.group === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}` : ''}</div>
@@ -1058,6 +1080,7 @@ ${linkChip()}</div>`;
     if ($('hlG')) $('hlG').onchange = (e) => { S.hlf.group = e.target.value; renderReport(); };
     el.querySelectorAll('[data-hl]').forEach((x) => (x.onclick = () => selectHL(+x.dataset.hl)));
     const hlPane = el.querySelector('.pane.hl'); if (hlPane) hlPane.classList.toggle('narrow', !stack && hlPane.clientWidth < 700);
+    bindSplit(el);
     const resync = () => { if (current !== 'report') return; const hp = el.querySelector('.pane.hl'); if (hp) hp.classList.toggle('narrow', !stack && hp.clientWidth < 700); if (S.dens === 'auto' && pickDensity(mode) !== dens) renderReport(); };
     if (S._rsz) removeEventListener('resize', S._rsz);
     S._rsz = () => { clearTimeout(S._rszT); S._rszT = setTimeout(resync, 250); };

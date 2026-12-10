@@ -78,8 +78,8 @@ A 開發／製程整合主管 → B 使用者模擬（每版產 1～2 份**新**
 
 | 檔案 | 作用 |
 |---|---|
-| `desktop/beol_desktop/data.py` | fastexcel（calamine）以**原生型別**讀 xlsx（不可全部讀成文字：1e-12 等級的數值會變成 0）；CSV 全文字；表頭列偵測（`detectHeaderRow` 的 Python 版）；欄位統計 |
-| `desktop/beol_desktop/build.py` | `transform.js` 的 `fromWide`／`fromLong`、`E.toWafer`、`E.wiwMap` 的 Polars 版；只回傳 wafer 層級寬表＋片內 σ＋spec |
+| `desktop/beol_desktop/data.py` | python-calamine 讀 xlsx，儲存格保留原生型別（float／str／datetime；不可讀成文字，1e-12 等級的數值會變成 0）；CSV 用標準庫 csv、全文字；表頭列偵測（`detectHeaderRow` 的 Python 版）；欄位統計 |
+| `desktop/beol_desktop/build.py` | `transform.js` 的 `fromWide`／`fromLong`、`E.toWafer`、`E.wiwMap` 的 **numpy** 版（group-by 用 factorize＋bincount／lexsort）；只回傳 wafer 層級寬表＋片內 σ＋spec |
 | `desktop/beol_desktop/server.py` | 只聽 127.0.0.1 的小服務：`/`（HTML，注入一次性金鑰）、`/api/pick`、`/api/upload`、`/api/open`、`/api/stats`、`/api/build`、`/api/job`、`/api/file`；只讀使用者選過的路徑 |
 | `desktop/beol_desktop/app.py` | 進入點：pywebview 視窗（WebView2），失敗則改用預設瀏覽器；`--browser`、`--no-ui` |
 | `src/report/remote.js` | 前端接口：頁面由本機服務提供時覆寫 `E.load`；`file://` 開啟時完全不作用 |
@@ -89,7 +89,21 @@ A 開發／製程整合主管 → B 使用者模擬（每版產 1～2 份**新**
 - **分工**：欄位型別、角色、block 仍由 JS 的 `importer.js` 用前 3000 列判斷（規則只有一份），Python 提供全表的 nonBlank／unique；定義送回 Python 套用到全表。
 - **小檔（< 8 MB）在桌面版仍走原本的 JS 路徑**（by-site 粒度、徑向分布等 site 層級功能完整）；≥ 8 MB 走 Python。`?engine=py|js` 可強制（測試用）。
 - **Python 路徑目前的限制（第二階段）**：只回傳 wafer 層級，所以「by Site value」粒度與徑向分布圖不可用；寬表 by-site 超過 15 萬列才在 Python 壓成每片一列，wafer 欄由 Python 依角色挑（之後在設定頁改 Wafer ID 欄不會重算）；「連結資料」的第二個檔仍由瀏覽器讀；K-shift、因子掃描等運算仍在 JS（輸入已是每片一列）。
-- **驗證（2026-12-11，Linux 容器）**：parity 7 份範例檔全過（wafer 表逐格、片內 σ、spec、autoConfig、findings）；295 MB／100 萬列 × 30 欄 by-site xlsx 17.6 秒出戰報，Python 尖峰約 2.3 GB；PyInstaller onedir 在 Linux 建置並啟動成功。**未驗證**：Windows 上的 pywebview 視窗與原生選檔、Windows 打包；`e2e_report.js`／`e2e_variants.js`／`shot_items.js` 在這次修改後尚未重跑。
+- **驗證（2026-12-11，Linux 容器）**：parity 7 份範例檔全過（wafer 表逐格、片內 σ、spec、autoConfig、findings）；295 MB／100 萬列 × 30 欄 by-site xlsx 約 35 秒出戰報（讀檔 19 秒），Python 尖峰約 2.4 GB；PyInstaller onefile 在 Linux 為 **31 MB**。**未驗證**：Windows 上的 pywebview 視窗與原生選檔、Windows 打包；`e2e_report.js`／`e2e_variants.js`／`shot_items.js` 在這次修改後尚未重跑。
+- **輕量化決策（v0.2.0，2026-12-11）**：使用者要求 exe ≤ 50 MB。Polars 單一套件佔 164 MB（onefile 101 MB 的一半以上），因此**引擎不用任何 dataframe 套件**，只依賴 numpy＋python-calamine＋pywebview；PyInstaller 另排除 cryptography、pydantic、setuptools、unittest 等。代價：100 萬列的時間 17.6 → 約 35 秒。不要再把 polars／pandas／pyarrow 加回相依。
+- **2026-12-11 使用者實測回饋（v0.2.1）**：
+  - 實際檔案是**超寬表**：`Process History` 工作表 85,030 列 × 3,561 欄（到 EFY 欄，約 3 億格，多為機台文字、空格很多）。calamine 會在記憶體展開成密集格子（1/10 規模實測 2 GB、8.6 秒 → 全量約 20 GB），讀 5 分鐘後失敗。更根本的是前端資料模型「每列一個物件、每欄一個屬性」也承受不了 85k × 3.5k。**尚未解決**；現在先在讀檔前由 xlsx 的 `<dimension>` 估格數，超過 `data.MAX_CELLS`（6 千萬）立即回報清楚訊息。待使用者決定方向（見 5. 待辦）：稀疏串流讀檔＋欄位篩選（丟掉全空／單一值欄）＋機台欄留在 Python、因子掃描搬到 Python。
+  - **稀疏欄位型別**：桌面版原本只拿前 3000 列給 JS 判斷型別，前段全空的量測欄會被當成文字而不是 item。改為每欄各取「整欄的前 N 個非空值」（`data.head_aoa`，列不對齊），與 HTML 版持有全部列時的判斷一致。
+  - **「找不到完整的 Item name + Value 組合」**：寬表的欄名剛好符合 item／value 樣式（且 value 欄在 item 欄之前或沒有 wafer 欄）時會被判成長表而中止匯入。JS（`transform.js`，錯誤帶 `notLong`）與 Python（`build.NotLong`）都改成退回寬表讀取。
+  - **「Cannot perform Construct on a detached ArrayBuffer」**（v0.2.2）：`importer.js readFile` 把位元組 transfer 給 Web Worker，worker 失敗（通常是檔案解開後太大）時主執行緒的備援拿到已 detach 的 buffer，真正原因被蓋掉。改為重新讀檔再解析，錯誤訊息帶出 worker 的原因；桌面版在瀏覽器路徑失敗時自動改交給 Python 引擎。
+- **超寬表：先掃描、選欄位、只載入勾選的欄（v0.3.0，2026-12-11，使用者決定的方向）**：
+  - `xlsx_stream.py`（只用標準庫）：zip 內的 sheet XML 分塊解壓，`scan()` 取表頭＋平均抽樣約 1,200 列（記憶體與表格大小無關）；`load(cols)` 用「欄位字母 trie 的 regex」只取出勾選欄的儲存格。日期由 styles.xml 的 numFmt 判斷；儲存格沒有 `r=` 參照的檔案退回一般讀法。與 calamine 逐格比對 7 份檔案一致（純日期欄為 datetime 午夜 vs date，等價）。
+  - 觸發：xlsx 的 `<dimension>` 列×欄 > `data.PICK_CELLS`（1,500 萬格）且欄數 > `PICK_COLS`（200）；欄少列多的表照舊整張讀。`/api/open` 回傳 `{pick}` → 前端 `pickColumns()` 對話框（搜尋、型別／群組篩選、勾選目前顯示的、依檔名記住上次選擇於 localStorage `rpt-cols:<檔名>`）→ `/api/open` 帶 `cols`、`headerRow` 再讀。
+  - 預設勾選：第一個文字欄、Wafer／Lot、數值欄、時間欄（≤10 個時全選）；像 condition 的文字欄 ≤30 個才自動勾，否則提示使用者搜尋。**比較欄常常藏在 `[Process History] …~Current FAB Name` 這種欄名裡，需要使用者自己勾。**
+  - 設定頁「載入欄位 N / M 欄〔重新選擇欄位〕」（`App.remote.repick()`，會重讀檔）。
+  - 實測（1/10 規模：8,500 列 × 3,450 欄、57 MB）：掃描 6.9 秒、載入 61 欄＋出戰報 4.9 秒、Python 尖峰 344 MB。全量（85,030 列）尚待使用者實測，估計掃描 15～30 秒、載入 30～60 秒。
+  - 機台欄沒載入就不會進疑似因子掃描；要做 commonality 得另外勾選想看的機台欄（之後可考慮把因子掃描搬到 Python，直接讀全部機台欄）。
+- **版面（v3.15）**：點燈表面板寬度只跟表格走（`.pane.ov > .pane-h, .ov-f { width:0; min-width:100% }`），層別按鈕多時換行並限高兩列，不再把異常 HL 面板擠出畫面；兩面板之間有可拖曳分隔線 `#ovSplit`（`bindSplit`，寬度存 `rpt-split`，按兩下恢復自動，拖曳時右側圖表即時 `Plotly.Plots.resize`）。
 - **一鍵打包**：`make_BEOL_Desktop.py`（由 `tools/pack_desktop.py` 產生，內嵌 desktop 原始碼與 BEOL_Report.html）：寫出 `BEOL_Desktop_src/` → `python -m pip` 安裝缺少的套件 → PyInstaller（預設 `--onefile`）→ 啟動 exe；版本相同時直接啟動。改過 desktop/ 或 src/ 後要重跑 pack_desktop.py。2026-12-11 使用者在 Windows 確認視窗可開；選檔篩選字串不可含 `/`（pywebview 限制，已修）。
 - **產生器**：`tools/pack_beol.py` 的 FILES 已加入 `remote.js` 與 `desktop/`；`make_BEOL_Analysis*.py` 需在本機重跑 `python tools/pack_beol.py` 才會更新。
 

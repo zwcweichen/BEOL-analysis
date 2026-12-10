@@ -34,8 +34,8 @@ def main():
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--name", "BEOL_Analysis", "--windowed",
            "--onefile" if "--onefile" in sys.argv else "--onedir",
            "--add-data", f"{WEB / 'BEOL_Report.html'}{sep}beol_desktop/web",
-           "--hidden-import", "fastexcel", "--collect-binaries", "polars", "--collect-binaries", "fastexcel",
-           "--exclude-module", "matplotlib", "--exclude-module", "pandas", "--exclude-module", "tkinter",
+           "--hidden-import", "python_calamine",
+           "--exclude-module", "matplotlib", "--exclude-module", "pandas", "--exclude-module", "tkinter", "--exclude-module", "polars", "--exclude-module", "pyarrow", "--exclude-module", "scipy", "--exclude-module", "cryptography", "--exclude-module", "pydantic", "--exclude-module", "pydantic_core", "--exclude-module", "yaml", "--exclude-module", "setuptools", "--exclude-module", "pkg_resources", "--exclude-module", "IPython", "--exclude-module", "pytest", "--exclude-module", "PIL", "--exclude-module", "numpy.f2py", "--exclude-module", "numpy.distutils", "--exclude-module", "numpy.testing", "--exclude-module", "unittest", "--exclude-module", "pydoc", "--exclude-module", "doctest", "--exclude-module", "lib2to3",
            str(HERE / "run_desktop.py")]
     subprocess.run(cmd, check=True, cwd=HERE)
     out = HERE / "dist" / ("BEOL_Analysis.exe" if "--onefile" in sys.argv else "BEOL_Analysis")

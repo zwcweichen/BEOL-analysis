@@ -15,6 +15,7 @@ FILES = {   # path inside the build folder : source path in the repo
     "requirements.txt": "desktop/requirements.txt",
     "beol_desktop/__init__.py": "desktop/beol_desktop/__init__.py",
     "beol_desktop/data.py": "desktop/beol_desktop/data.py",
+    "beol_desktop/xlsx_stream.py": "desktop/beol_desktop/xlsx_stream.py",
     "beol_desktop/build.py": "desktop/beol_desktop/build.py",
     "beol_desktop/server.py": "desktop/beol_desktop/server.py",
     "beol_desktop/app.py": "desktop/beol_desktop/app.py",
@@ -36,7 +37,7 @@ import base64, hashlib, importlib.util, lzma, os, pathlib, shutil, subprocess, s
 
 HERE = pathlib.Path(__file__).resolve().parent
 SRC = HERE / "BEOL_Desktop_src"
-NEED = {"polars": "polars>=1.20", "fastexcel": "fastexcel>=0.14", "webview": "pywebview>=5.0", "PyInstaller": "pyinstaller>=6.6"}
+NEED = {"numpy": "numpy>=1.26", "python_calamine": "python-calamine>=0.2", "webview": "pywebview>=5.0", "PyInstaller": "pyinstaller>=6.6"}
 FILES = {
 __FILES__}
 
@@ -77,8 +78,8 @@ def build(onedir):
            "--onedir" if onedir else "--onefile",
            "--distpath", str(HERE), "--workpath", str(work / "work"), "--specpath", str(work),
            "--add-data", f"{SRC / 'beol_desktop' / 'web' / 'BEOL_Report.html'}{sep}beol_desktop/web",
-           "--hidden-import", "fastexcel", "--collect-binaries", "polars", "--collect-binaries", "fastexcel",
-           "--exclude-module", "matplotlib", "--exclude-module", "pandas", "--exclude-module", "tkinter",
+           "--hidden-import", "python_calamine",
+           "--exclude-module", "matplotlib", "--exclude-module", "pandas", "--exclude-module", "tkinter", "--exclude-module", "polars", "--exclude-module", "pyarrow", "--exclude-module", "scipy", "--exclude-module", "cryptography", "--exclude-module", "pydantic", "--exclude-module", "pydantic_core", "--exclude-module", "yaml", "--exclude-module", "setuptools", "--exclude-module", "pkg_resources", "--exclude-module", "IPython", "--exclude-module", "pytest", "--exclude-module", "PIL", "--exclude-module", "numpy.f2py", "--exclude-module", "numpy.distutils", "--exclude-module", "numpy.testing", "--exclude-module", "unittest", "--exclude-module", "pydoc", "--exclude-module", "doctest", "--exclude-module", "lib2to3",
            "--paths", str(SRC), str(SRC / "run_desktop.py")]
     r = subprocess.run(cmd, cwd=SRC)
     shutil.rmtree(work, ignore_errors=True)

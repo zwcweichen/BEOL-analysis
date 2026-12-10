@@ -199,7 +199,20 @@ body.marquee-on, body.marquee-on * { user-select: none !important; cursor: cross
 .r-ctrl .lab { color: var(--muted); }
 .dash { display: flex; gap: 14px; align-items: flex-start; flex-wrap: nowrap; }
 .pane { border: 1px solid var(--line); border-radius: 10px; background: #fff; min-width: 0; }
-.pane.ov { flex: 0 1 auto; max-width: 100%; }
+.pane.ov { flex: 0 1 auto; max-width: 100%; min-width: 300px; }
+/* v3.15: the pane is as wide as the light table, never as wide as its header / layer chips (20+ layers used to push the HL pane off-screen): these rows take the pane's width and wrap */
+.pane.ov > .pane-h, .pane.ov > .ov-f { width: 0; min-width: 100%; box-sizing: border-box; }
+.ov-f .lyrs { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; max-height: 58px; overflow-y: auto; flex: 1 1 100%; }
+/* draggable divider between the light table and the HL pane; double-click = back to automatic */
+.dash.has-split { gap: 0; }
+.splitter { flex: 0 0 14px; align-self: stretch; cursor: col-resize; position: relative; touch-action: none; user-select: none; }
+.splitter::after { content: ''; position: absolute; left: 5px; top: 8px; bottom: 8px; width: 4px; border-radius: 3px; background: transparent; transition: background .12s; }
+.splitter:hover::after, .splitter.drag::after { background: var(--blue, #1f3fbf); opacity: .55; }
+.dash.split .pane.ov { flex: 0 0 var(--ovw); width: var(--ovw); }
+.dash.has-split .pane.hl { min-width: 360px; }
+body.col-resizing { cursor: col-resize; user-select: none; }
+body.col-resizing .js-plotly-plot { pointer-events: none; }
+@media print { .splitter { display: none; } }
 .pane.hl { flex: 1 1 0; min-width: 0; }
 .pane-h { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .pane-h b { color: #1f3b63; font-size: 14px; }
@@ -443,3 +456,19 @@ code { background: var(--soft); padding: 0 4px; border-radius: 4px; font-family:
 /* v3.6: tool-column role picker in setup */
 .toolcols { display: flex; flex-wrap: wrap; gap: 6px; } .toolcols .tc { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 14px; font-size: 12.5px; cursor: pointer; background: #fff; }
 .toolcols .tc.on { border-color: var(--navy, #142238); background: #eef1f4; } .toolcols .tc .tag { font-size: 10px; }
+
+/* v3.15 desktop edition: column picker for very large sheets */
+.cpick-back { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); z-index: 900; display: flex; align-items: center; justify-content: center; padding: 3vh 3vw; }
+.cpick { background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(0, 0, 0, .3); width: min(1100px, 100%); max-height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+.cp-h { display: flex; gap: 12px; align-items: baseline; padding: 14px 18px 4px; flex-wrap: wrap; } .cp-h b { font-size: 17px; }
+.cp-note { padding: 2px 18px 10px; font-size: 12.5px; color: var(--muted); line-height: 1.55; } .cp-note b { color: var(--ink); }
+.cp-bar { display: flex; gap: 8px; align-items: center; padding: 8px 18px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--soft); flex-wrap: wrap; }
+.cp-bar input[type=search] { flex: 1 1 240px; min-width: 160px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; font: inherit; }
+.cp-list { flex: 1 1 auto; overflow: auto; min-height: 180px; }
+.cp-row { display: grid; grid-template-columns: 22px minmax(180px, 2.4fr) 86px 48px minmax(120px, 2fr); gap: 10px; align-items: center; padding: 5px 18px; font-size: 12.5px; border-bottom: 1px solid #f0f2f5; cursor: pointer; }
+.cp-row:hover { background: var(--soft); } .cp-row.on { background: #eef4ff; }
+.cp-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cp-row .k { font-size: 11.5px; color: var(--muted); } .cp-row .k.k-number { color: #0f766e; } .cp-row .k.k-datetime { color: #7c3aed; } .cp-row .k.k-empty { opacity: .7; }
+.cp-row .fl { font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: right; }
+.cp-row .s { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.cp-f { display: flex; gap: 10px; align-items: center; padding: 12px 18px; border-top: 1px solid var(--line); font-size: 13px; } .cp-f .warn { color: #c2410c; }

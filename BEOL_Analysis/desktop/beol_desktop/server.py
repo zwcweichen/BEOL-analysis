@@ -145,8 +145,15 @@ def _mk_handler(S: State):
 
                     def f(job):
                         job.stage = "parse"
+                        prog = lambda p: setattr(job, "pct", p)
+                        cols = d.get("cols")
+                        if cols is None and (d.get("pick") or data.needs_pick(path, sheet)):
+                            # very large sheet: list its columns first, the user chooses what to load
+                            info = data.scan_columns(path, sheet, progress=prog)
+                            if info["hasRefs"]:
+                                return {"pick": info, "size": os.path.getsize(path)}
                         S.raw = None
-                        raw = data.load_raw(path, sheet)
+                        raw = data.load_selected(path, sheet, cols, int(d["headerRow"]), progress=prog) if cols is not None else data.load_raw(path, sheet)
                         S.raw = raw
                         return {"sheets": raw.sheets, "sheet": raw.sheet, "head": data.head_aoa(raw), "nRowsRaw": raw.nrows, "nCols": raw.ncols,
                                 "size": os.path.getsize(path)}

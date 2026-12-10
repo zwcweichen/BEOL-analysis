@@ -36,11 +36,19 @@ python build_desktop.py --onefile  # dist\BEOL_Analysis.exe（單檔，啟動較
 - 8 MB 以上：Python 讀檔（xlsx／xlsm／xls／xlsb／csv／tsv／txt），長表轉寬表、每片取平均、片內 σ 都在 Python 完成，介面只收到每片一列的資料表。
 - 資料只在本機處理：服務只聽 127.0.0.1，且只讀取你選過的檔案。
 
+## 超寬的表（幾千欄）
+
+xlsx 工作表超過 1,500 萬格（列 × 欄）且超過 200 欄時，會先掃描欄位並跳出「選擇要載入的欄位」：預設勾選 Wafer／Lot、數值與時間欄，比較欄（condition）請用搜尋找出來勾選。只有勾選的欄會被讀進來，之後可在設定頁按「重新選擇欄位」。選擇會依檔名記住。
+
 ## 目前的限制（大檔路徑）
 
 - 「by Site value」粒度與徑向分布圖不可用（介面只拿到 wafer 層級）。
 - 「連結資料」的第二個檔案仍由瀏覽器讀取，適合小檔（機台履歷等）。
-- 100 萬列 × 30 欄的 xlsx 約需 2.3 GB 記憶體、十幾秒。
+- 100 萬列 × 30 欄的 xlsx 約需 2.4 GB 記憶體、30 多秒。
+
+## 大小
+
+只依賴 numpy、python-calamine、pywebview（不使用 polars／pandas，兩者會讓 exe 超過 100 MB）。單檔 exe 約 30 MB。
 
 ## 測試
 

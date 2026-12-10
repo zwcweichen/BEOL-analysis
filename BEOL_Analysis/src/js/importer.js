@@ -34,9 +34,14 @@
         if (onStage) onStage('parse', null);
         const bytes = new Uint8Array(fr.result);
         const lib = typeof Worker !== 'undefined' && !I.noWorker ? xlsxForWorker() : null;
-        if (lib) { try { resolve(await readInWorker(bytes, lib)); return; } catch (e) { console.warn('xlsx worker failed, parsing on the main thread', e); } }
+        let workerErr = null;
+        if (lib) { try { resolve(await readInWorker(bytes, lib)); return; } catch (e) { workerErr = e; console.warn('xlsx worker failed, parsing on the main thread', e); } }
+        // v3.15: the worker took ownership of the bytes (transfer), so fr.result is detached after a worker failure — read the file again
+        // instead of failing with "Cannot perform Construct on a detached ArrayBuffer", which also hid the real reason (usually: file too large for the browser)
+        let buf = fr.result;
+        if (!buf || !buf.byteLength) { try { buf = await file.arrayBuffer(); } catch (e) { reject(workerErr || e); return; } }
         setTimeout(() => {   // let the progress UI paint before the synchronous parse
-          try { resolve(XLSX.read(new Uint8Array(fr.result), READ_OPTS)); } catch (e) { reject(e); }
+          try { resolve(XLSX.read(new Uint8Array(buf), READ_OPTS)); } catch (e) { reject(new Error(workerErr ? `檔案太大或格式無法解析（${workerErr.message || workerErr}）` : e.message)); }
         }, 30);
       };
       fr.readAsArrayBuffer(file);

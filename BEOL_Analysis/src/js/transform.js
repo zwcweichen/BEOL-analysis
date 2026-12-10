@@ -10,7 +10,11 @@
   T.buildDatasets = (src) => {
     const rows = App.importer.typedRows(src);
     const info = { invalid: 0, specItems: 0 };
-    const out = src.format === 'long' ? T.fromLong(src, rows, info) : T.fromWide(src, rows, info);
+    let out;
+    if (src.format === 'long') {
+      // v3.15: headers that merely look like Item / Value (but form no usable pair, or there is no wafer column) used to stop the import — read the table as a wide one instead
+      try { out = T.fromLong(src, rows, info); } catch (e) { if (!e.notLong) throw e; console.warn('long format not usable, reading as a wide table:', e.message); src.format = 'wide'; src.longFallback = e.message; out = T.fromWide(src, rows, info); }
+    } else out = T.fromWide(src, rows, info);
     // replace older datasets from same source, keeping ids (charts stay bound) when names match
     const prev = new Map(App.state.datasets.filter((d) => d.sourceId === src.id).map((d) => [d.name, d.id]));
     out.forEach((d) => { if (prev.has(d.name)) d.id = prev.get(d.name); });
@@ -51,8 +55,8 @@
       usl: find('usl', b.name), unit: find('unit', b.name), time: find('time', b.name),
       station: find('station', b.name), lot: find('lot', b.name),
     })).filter((b) => b.item >= 0 && b.value >= 0);
-    if (shared.wafer < 0) throw new Error('長表需要指定 Wafer ID 欄位');
-    if (!blocks.length) throw new Error('找不到完整的 Item name + Value 組合，請檢查 Block 設定');
+    if (shared.wafer < 0) throw Object.assign(new Error('長表需要指定 Wafer ID 欄位'), { notLong: true });
+    if (!blocks.length) throw Object.assign(new Error('找不到完整的 Item name + Value 組合，請檢查 Block 設定'), { notLong: true });
 
     // item name collisions across blocks
     const itemBlocks = {};

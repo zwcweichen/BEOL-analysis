@@ -1,4 +1,4 @@
-polars>=1.20
-fastexcel>=0.14
+numpy>=1.26
+python-calamine>=0.2
 pywebview>=5.0
 pyinstaller>=6.6

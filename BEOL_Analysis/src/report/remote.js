@@ -45,13 +45,23 @@
     if (!path) { await st('read', 0); path = (await upload(file, (p) => st('read', p))).path; }
     file.remotePath = path;
     await st('parse', null);
-    const op = await poll((await api('/api/open', { path, sheet })).job, (stage, pct) => st('parse', pct));
+    let op = await poll((await api('/api/open', { path, sheet, pick: !!file.repick })).job, (stage, pct) => st('parse', pct));
+    let picked = null;
+    if (op.pick) {   // very large sheet: choose the columns to load, then read only those
+      const busyEl = document.getElementById('busy'); if (busyEl) busyEl.hidden = true;
+      const sel = await pickColumns(file, op.pick);
+      if (!sel) { const e = new Error('已取消匯入'); e.cancelled = true; throw e; }
+      picked = { total: op.pick.nCols, chosen: sel.length, rows: op.pick.nRows };
+      await st('parse', 0);
+      op = await poll((await api('/api/open', { path, sheet: op.pick.sheet, cols: sel, headerRow: op.pick.headerRow })).job, (stage, pct) => st('parse', pct));
+    }
+    file.repick = false;
     await st('table', null);
     // header row / column types / roles: the same JS importer, run on the first rows; exact counts come from Python
     const src = I.createSource({ name: file.name }, { SheetNames: op.sheets, aoa: { [op.sheet]: op.head } });
     src.headerRow = 0; src.skipRows = 0;   // Python already cut the table at its header row
     const stt = await api('/api/stats', {});
-    src.remote = { nRows: stt.nRows, stats: stt.stats, path, nRowsRaw: op.nRowsRaw, size: op.size };
+    src.remote = { nRows: stt.nRows, stats: stt.stats, path, nRowsRaw: op.nRowsRaw, size: op.size, picked };
     I.buildColumns(src);
     const defs = {
       sheet: op.sheet, headerRow: src.headerRow, skipRows: src.skipRows || 0, format: src.format, name: src.name,
@@ -76,9 +86,54 @@
       if (m.size) wiw.set(item, m);
     }
     src.remote.info = res.info;
+    if (res.info && res.info.longFallback) { src.format = 'wide'; src.longFallback = res.info.longFallback; }
     const siteDs = wiw.size ? [{ id: App.uid('ds'), name: 'within-wafer σ (python)', kind: 'site', columns: [], rows: [], wiw }] : [];
     return { src, ds, siteDs };
   };
+  // ---------------------------------------------------------------- column picker for very large sheets
+  const esc = App.esc;
+  const KIND = { number: '數值', datetime: '時間', text: '文字', empty: '（樣本無值）' };
+  const selKey = (file) => 'rpt-cols:' + file.name;
+  function pickColumns(file, info) {
+    return new Promise((resolve) => {
+      const cols = info.columns, saved = App.store.get(selKey(file), null);
+      const on = new Set(saved && saved.length ? cols.filter((c) => saved.includes(c.name)).map((c) => c.idx) : cols.filter((c) => c.pre).map((c) => c.idx));
+      if (!on.size) cols.filter((c) => c.pre).forEach((c) => on.add(c.idx));
+      const groups = [...new Set(cols.map((c) => c.group).filter(Boolean))];
+      const f = { q: '', kind: 'all', group: '' };
+      const wrap = document.createElement('div'); wrap.className = 'cpick-back';
+      wrap.innerHTML = `<div class="cpick" role="dialog" aria-label="選擇要載入的欄位">
+        <div class="cp-h"><b>選擇要載入的欄位</b><span class="muted small">${esc(file.name)} · ${esc(info.sheet)} · ${info.nRows.toLocaleString()} 列 × ${info.nCols.toLocaleString()} 欄</span></div>
+        <div class="cp-note">這張表很大，只載入分析會用到的欄位。已預先勾選 Wafer／Lot、數值（量測 item）與時間欄；<b>比較欄（condition）與分組欄請確認有勾選</b>${info.condHint ? '（符合條件的文字欄太多，沒有自動勾選，請用搜尋找出來）' : ''}。型別由平均抽樣的 ${info.sampleRows.toLocaleString()} 列判斷。</div>
+        <div class="cp-bar"><input type="search" id="cpQ" placeholder="搜尋欄名…（空白分隔＝同時符合）" autocomplete="off">
+          <span class="seg sm" id="cpKind">${[['all', '全部'], ['number', '數值'], ['datetime', '時間'], ['text', '文字'], ['on', '已勾選']].map(([k, l]) => `<button data-k="${k}" class="${k === 'all' ? 'on' : ''}">${l}</button>`).join('')}</span>
+          ${groups.length ? `<select id="cpGroup" class="sm"><option value="">全部群組</option><option value="-">（無群組）</option>${groups.map((g) => `<option>${esc(g)}</option>`).join('')}</select>` : ''}
+          <span class="spacer"></span><button class="btn sm" id="cpAll">勾選目前顯示的</button><button class="btn sm" id="cpNone">取消目前顯示的</button></div>
+        <div class="cp-list" id="cpList"></div>
+        <div class="cp-f"><span id="cpCnt"></span><span class="spacer"></span><button class="btn" id="cpCancel">取消</button><button class="btn primary" id="cpOk">載入勾選的欄位</button></div></div>`;
+      document.body.appendChild(wrap);
+      const $ = (id) => wrap.querySelector('#' + id), list = $('cpList');
+      const shown = () => { const qs = f.q.toLowerCase().split(/\s+/).filter(Boolean); return cols.filter((c) => (f.kind === 'all' || (f.kind === 'on' ? on.has(c.idx) : c.kind === f.kind)) && (!f.group || (f.group === '-' ? !c.group : c.group === f.group)) && qs.every((q) => c.name.toLowerCase().includes(q))); };
+      const count = () => { const cells = on.size * info.nRows; $('cpCnt').innerHTML = `已勾選 <b>${on.size.toLocaleString()}</b> / ${cols.length.toLocaleString()} 欄 · 約 ${(cells / 1e6).toFixed(1)} 百萬格${cells > 6e7 ? ' <span class="warn">（超過 60 百萬格，請減少）</span>' : ''}`; $('cpOk').disabled = !on.size || cells > 6e7; };
+      const MAXSHOW = 600;
+      const draw = () => { const s = shown(); list.innerHTML = s.slice(0, MAXSHOW).map((c) => `<label class="cp-row ${on.has(c.idx) ? 'on' : ''}"><input type="checkbox" data-i="${c.idx}" ${on.has(c.idx) ? 'checked' : ''}><span class="n" title="${esc(c.name)}">${esc(c.name)}</span><span class="k k-${c.kind}">${KIND[c.kind]}</span><span class="fl" title="抽樣中有值的比例">${Math.round(c.fill * 100)}%</span><span class="s">${esc(c.sample.join('、'))}</span></label>`).join('') + (s.length > MAXSHOW ? `<div class="muted small" style="padding:8px 12px">另有 ${(s.length - MAXSHOW).toLocaleString()} 欄符合，請用搜尋縮小範圍（「勾選目前顯示的」會包含全部 ${s.length.toLocaleString()} 欄）</div>` : '') || '<div class="muted small" style="padding:14px">沒有符合的欄位</div>'; count(); };
+      list.addEventListener('change', (e) => { const i = +e.target.dataset.i; e.target.checked ? on.add(i) : on.delete(i); e.target.closest('.cp-row').classList.toggle('on', e.target.checked); count(); });
+      $('cpQ').addEventListener('input', (e) => { f.q = e.target.value; draw(); });
+      $('cpKind').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; f.kind = b.dataset.k; wrap.querySelectorAll('#cpKind button').forEach((x) => x.classList.toggle('on', x === b)); draw(); });
+      if ($('cpGroup')) $('cpGroup').onchange = (e) => { f.group = e.target.value; draw(); };
+      $('cpAll').onclick = () => { shown().forEach((c) => on.add(c.idx)); draw(); };
+      $('cpNone').onclick = () => { shown().forEach((c) => on.delete(c.idx)); draw(); };
+      const close = (v) => { document.removeEventListener('keydown', key, true); wrap.remove(); resolve(v); };
+      const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(null); } };
+      document.addEventListener('keydown', key, true);
+      $('cpCancel').onclick = () => close(null);
+      $('cpOk').onclick = () => { const sel = cols.filter((c) => on.has(c.idx)); App.store.set(selKey(file), sel.map((c) => c.name)); close(sel.map((c) => c.idx)); };
+      draw(); $('cpQ').focus();
+    });
+  }
+  /** setup page: choose the columns again for the current file */
+  R.repick = () => { const S = App.rpt; if (S && S._file && S.loadFile) { S._file.repick = true; S.loadFile(S._file, S.src && S.src.sheet); } };
+
   const origLoad = E.load;
   /** small files keep the original in-browser path (every site-level feature: by-site grain, radial profile); large ones go to Python */
   R.bigBytes = 8 * 1048576;
@@ -89,7 +144,13 @@
     if (!file._f) { const r = await fetch('/api/file?path=' + encodeURIComponent(file.remotePath), { headers: hdr() }); if (!r.ok) throw new Error('無法讀取檔案'); file._f = new File([await r.blob()], file.name); }
     return file._f;
   };
-  E.load = async (file, sheet, onStage) => (R.on && usePython(file) ? remoteLoad(file, sheet, onStage) : origLoad(await asFile(file), sheet, onStage));
+  E.load = async (file, sheet, onStage) => {
+    if (!R.on) return origLoad(file, sheet, onStage);
+    if (usePython(file)) return remoteLoad(file, sheet, onStage);
+    // small file: in-browser path first; if the browser cannot parse it (a small .xlsx can still unpack into a huge sheet) hand it to Python
+    try { return await origLoad(await asFile(file), sheet, onStage); }
+    catch (e) { if (R.force === 'js') throw e; console.warn('in-browser read failed, switching to the Python engine:', e); return remoteLoad(file, sheet, onStage); }
+  };
 
   // native file dialog (pywebview): the input's own click opens Windows' dialog; the path goes to Python, the file never passes through the browser
   const input = document.getElementById('file');
