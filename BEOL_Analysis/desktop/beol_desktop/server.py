@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import sys
 import tempfile
 import threading
 import time
@@ -58,6 +59,8 @@ class State:
         self.html, self.picker = html, picker
         self.token = secrets.token_urlsafe(16)
         self.native = False
+        base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
+        self.out_dirs = [base, os.path.join(os.path.expanduser("~"), "Downloads")]   # exports: next to the exe; Downloads if that folder is read-only
         self.allowed: set[str] = set()   # paths the user picked / uploaded — the only files the API will read
         self.raw: data.RawSheet | None = None
         self.jobs: dict[str, Job] = {}
@@ -165,7 +168,46 @@ def _mk_handler(S: State):
                             left -= len(chunk)
                     S.allowed.add(dst)
                     return self._json({"path": dst, "name": name, "size": os.path.getsize(dst)})
+                if u.path == "/api/save":        # exports (PPT / HTML / xlsx / json): written next to the exe instead of going through a browser download
+                    name = os.path.basename(urllib.parse.parse_qs(u.query).get("name", ["export.dat"])[0]) or "export.dat"
+                    name = "".join("_" if ch in '\\/:*?"<>|' else ch for ch in name)
+                    left = int(self.headers.get("Content-Length") or 0)
+                    last = None
+                    for folder in S.out_dirs:
+                        try:
+                            os.makedirs(folder, exist_ok=True)
+                            stem, ext = os.path.splitext(name)
+                            dst, k = os.path.join(folder, name), 1
+                            while os.path.exists(dst):
+                                k += 1
+                                dst = os.path.join(folder, f"{stem} ({k}){ext}")
+                            with open(dst, "wb") as f:
+                                while left > 0:
+                                    chunk = self.rfile.read(min(1 << 20, left))
+                                    if not chunk:
+                                        break
+                                    f.write(chunk)
+                                    left -= len(chunk)
+                            return self._json({"path": dst, "folder": folder, "name": os.path.basename(dst)})
+                        except OSError as e:     # folder not writable (read-only share, Program Files…) → next candidate
+                            last = e
+                            if left != int(self.headers.get("Content-Length") or 0):
+                                break            # body already consumed: cannot retry elsewhere
+                    return self._json({"error": f"無法寫入檔案：{last}"}, 500)
                 d = self._body()
+                if u.path == "/api/reveal":      # open the folder of an exported file
+                    p = d.get("path", "")
+                    if os.path.isfile(p) and os.path.dirname(p) in S.out_dirs:
+                        try:
+                            if os.name == "nt":
+                                import subprocess
+                                subprocess.Popen(["explorer", "/select,", os.path.normpath(p)])
+                            else:
+                                import subprocess
+                                subprocess.Popen(["xdg-open", os.path.dirname(p)])
+                        except Exception:
+                            pass
+                    return self._json({"ok": True})
                 if u.path == "/api/pick":
                     r = S.picker() if S.picker else None
                     if r:

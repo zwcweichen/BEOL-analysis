@@ -166,6 +166,32 @@
     } catch (err) { App.toast('無法開啟檔案：' + err.message, 'err'); }
   }, true);
 
+  // ---------------------------------------------------------------- exports: save next to the exe
+  // The embedded window does not offer browser downloads, so PPT / HTML / xlsx / json exports (all of them end in <a download>.click()) are sent
+  // to the local server, which writes the file beside the program and reports the path.
+  const saving = new WeakSet();
+  const saveLink = async (a) => {
+    const name = a.download || 'export.dat';
+    try {
+      const blob = await (await fetch(a.href)).blob();
+      const r = await fetch('/api/save?name=' + encodeURIComponent(name), { method: 'POST', headers: hdr(), body: blob });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+      R.lastSaved = j.path;
+      const host = document.getElementById('toasts');
+      if (host) {
+        const el = document.createElement('div'); el.className = 'toast ok saved'; el.style.cursor = 'pointer'; el.title = '點一下開啟所在資料夾';
+        el.innerHTML = `已匯出 <b>${esc(j.name)}</b><br><span style="opacity:.85;font-size:12px">${esc(j.folder)}　▸ 點一下開啟資料夾</span>`;
+        el.onclick = () => api('/api/reveal', { path: j.path }).catch(() => {});
+        host.appendChild(el); setTimeout(() => el.classList.add('hide'), 9000); setTimeout(() => el.remove(), 9600);
+      }
+    } catch (e) { App.toast('匯出失敗：' + e.message, 'err', 8000); }
+  };
+  const isExport = (a) => a && a.tagName === 'A' && a.hasAttribute('download') && /^(blob:|data:)/.test(a.href || '');
+  const nativeClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () { if (isExport(this)) { if (!saving.has(this)) { saving.add(this); saveLink(this); } return; } return nativeClick.apply(this, arguments); };
+  document.addEventListener('click', (e) => { const a = e.target && e.target.closest ? e.target.closest('a[download]') : null; if (isExport(a)) { e.preventDefault(); if (!saving.has(a)) { saving.add(a); saveLink(a); } } }, true);
+
   fetch('/api/ping', { cache: 'no-store' }).then((r) => r.json()).then((j) => { R.native = !!j.native; }).catch(() => {});
   setInterval(() => fetch('/api/ping', { cache: 'no-store' }).catch(() => {}), 15000);
 })();

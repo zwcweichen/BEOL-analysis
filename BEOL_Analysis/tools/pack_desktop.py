@@ -20,6 +20,7 @@ FILES = {   # path inside the build folder : source path in the repo
     "beol_desktop/server.py": "desktop/beol_desktop/server.py",
     "beol_desktop/app.py": "desktop/beol_desktop/app.py",
     "beol_desktop/web/BEOL_Report.html": "BEOL_Report.html",
+    "splash.png": "desktop/splash.png",
 }
 
 TEMPLATE = r'''#!/usr/bin/env python3
@@ -30,6 +31,7 @@ r"""BEOL 分析戰報 桌面版 __VERSION__ — 一個檔案完成：寫出原�
     python make_BEOL_Desktop.py --force     # 重新打包
     python make_BEOL_Desktop.py --onedir    # 改成資料夾版 BEOL_Analysis\BEOL_Analysis.exe（啟動較快）
     python make_BEOL_Desktop.py --no-run    # 只打包，不啟動
+    python make_BEOL_Desktop.py --no-splash # 不要啟動畫面
 
 打包好的 exe 內含 Python 與所有套件，拿到別台電腦不需要安裝任何東西。
 """
@@ -81,7 +83,12 @@ def build(onedir):
            "--hidden-import", "python_calamine",
            "--exclude-module", "matplotlib", "--exclude-module", "pandas", "--exclude-module", "tkinter", "--exclude-module", "polars", "--exclude-module", "pyarrow", "--exclude-module", "scipy", "--exclude-module", "cryptography", "--exclude-module", "pydantic", "--exclude-module", "pydantic_core", "--exclude-module", "yaml", "--exclude-module", "setuptools", "--exclude-module", "pkg_resources", "--exclude-module", "IPython", "--exclude-module", "pytest", "--exclude-module", "PIL", "--exclude-module", "numpy.f2py", "--exclude-module", "numpy.distutils", "--exclude-module", "numpy.testing", "--exclude-module", "unittest", "--exclude-module", "pydoc", "--exclude-module", "doctest", "--exclude-module", "lib2to3",
            "--paths", str(SRC), str(SRC / "run_desktop.py")]
-    r = subprocess.run(cmd, cwd=SRC)
+    # start-up picture shown by the exe while it unpacks (needs Tcl/Tk in this Python; skipped automatically when missing or when it fails)
+    splash = ["--splash", str(SRC / "splash.png")] if os.name == "nt" and importlib.util.find_spec("_tkinter") is not None and "--no-splash" not in sys.argv else []
+    r = subprocess.run(cmd[:-1] + splash + cmd[-1:], cwd=SRC)
+    if r.returncode != 0 and splash:
+        say("含啟動畫面的打包失敗，改為不含啟動畫面再試一次…")
+        r = subprocess.run(cmd, cwd=SRC)
     shutil.rmtree(work, ignore_errors=True)
     if r.returncode != 0:
         sys.exit("打包失敗，請把上面的訊息提供給開發者。")

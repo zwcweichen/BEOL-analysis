@@ -13,6 +13,15 @@ TITLE = "BEOL 分析戰報"
 FILE_TYPES = ("Excel CSV (*.xlsx;*.xlsm;*.xls;*.xlsb;*.csv;*.tsv;*.txt)", "All files (*.*)")   # pywebview: description may only hold letters, digits and spaces
 
 
+def _close_splash(*_):
+    """the exe shows a start-up picture while it unpacks (PyInstaller splash); remove it once the window is up"""
+    try:
+        import pyi_splash   # only exists inside a build made with --splash
+        pyi_splash.close()
+    except Exception:
+        pass
+
+
 def _html() -> bytes:
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     for p in (os.path.join(base, "web", "BEOL_Report.html"), os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "BEOL_Report.html")):
@@ -50,6 +59,7 @@ def main(argv=None):
     S, srv, port = server.start(_html(), picker=pick)
     url = f"http://127.0.0.1:{port}/"
     if "--no-ui" in argv:           # tests: serve only
+        _close_splash()
         print(f"serving {url}  key={S.token}", flush=True)
         while True:
             time.sleep(3600)
@@ -58,11 +68,16 @@ def main(argv=None):
             import webview
             S.native = True
             window["w"] = webview.create_window(TITLE, url, width=1560, height=980, min_size=(1100, 700), text_select=True)
+            try:
+                window["w"].events.shown += _close_splash     # keep the start-up picture until the window is really there
+            except Exception:
+                _close_splash()
             webview.start()          # blocks until the window closes
             return 0
         except Exception as e:       # no WebView2 / no GUI toolkit → default browser
             S.native, window["w"] = False, None
             print(f"native window unavailable ({e}); opening the default browser", file=sys.stderr)
+    _close_splash()
     webbrowser.open(url)
     print(f"{TITLE} 正在 {url} 執行；關閉瀏覽器分頁後約一分鐘會自動結束（或按 Ctrl+C）。")
     try:

@@ -105,6 +105,9 @@ A 開發／製程整合主管 → B 使用者模擬（每版產 1～2 份**新**
   - 機台欄沒載入就不會進疑似因子掃描；要做 commonality 得另外勾選想看的機台欄（之後可考慮把因子掃描搬到 Python，直接讀全部機台欄）。
 - **版面（v3.15）**：點燈表面板寬度只跟表格走（`.pane.ov > .pane-h, .ov-f { width:0; min-width:100% }`），層別按鈕多時換行並限高兩列，不再把異常 HL 面板擠出畫面；兩面板之間有可拖曳分隔線 `#ovSplit`（`bindSplit`，寬度存 `rpt-split`，按兩下恢復自動，拖曳時右側圖表即時 `Plotly.Plots.resize`）。
 - **「no such job」（v0.3.1）**：`/api/job` 原本在送出結果前就把工作刪掉；結果編碼失敗（NaN／inf、numpy 純量等 JSON 寫不出來的值）或連線中斷時，瀏覽器自動重送請求就只拿到 no such job，真正原因看不到。改為：結果先編碼並保留到下一個工作開始才清除；`to_json` 容忍 numpy 純量、日期、NaN／inf；編碼失敗回傳真正的錯誤；前端輪詢遇到連線錯誤會重試。
+- **匯出檔案存到 exe 旁邊（v0.3.2，使用者要求）**：pywebview／WebView2 預設不處理瀏覽器下載，PPT 匯出「成功」但沒有檔案。`remote.js` 攔截所有 `<a download>` 的點擊（PptxGenJS、SheetJS `writeFile`、`App.download` 都走這條），把 blob POST 到 `/api/save`，Python 寫到 exe 所在資料夾（未打包時是目前工作目錄；不可寫入則改存使用者的 Downloads），同名檔自動加 (2)；提示訊息顯示路徑，點一下 `/api/reveal` 開啟資料夾。
+- **by Site value 何時可用**（使用者詢問，行為未改）：`S.siteLevel = dupRatio > 1.5`，也就是**寬表且同一片有多列（每列一個 site）**時才可切換。長表（Item／Value）一律先彙整成每片一列，所以按鈕停用（HTML 版也一樣）；桌面版 Python 路徑超過 15 萬列的 by-site 寬表也會先壓成每片一列。
+- **啟動畫面（v0.3.2）**：使用者回報單檔 exe 開啟要幾十秒（onefile 每次先解壓，加上防毒掃描）且期間沒有任何畫面。`make_BEOL_Desktop.py` 在 Windows 且 Python 有 Tcl/Tk 時加 `--splash splash.png`（PyInstaller bootloader 一啟動就顯示），`app.py` 在視窗 `shown` 事件呼叫 `pyi_splash.close()`；含 splash 打包失敗會自動改為不含再打一次；`--no-splash` 可關閉。**Linux 容器沒有 tkinter，這段未能實測。**要啟動快請用 `--onedir`。
 - **一鍵打包**：`make_BEOL_Desktop.py`（由 `tools/pack_desktop.py` 產生，內嵌 desktop 原始碼與 BEOL_Report.html）：寫出 `BEOL_Desktop_src/` → `python -m pip` 安裝缺少的套件 → PyInstaller（預設 `--onefile`）→ 啟動 exe；版本相同時直接啟動。改過 desktop/ 或 src/ 後要重跑 pack_desktop.py。2026-12-11 使用者在 Windows 確認視窗可開；選檔篩選字串不可含 `/`（pywebview 限制，已修）。
 - **產生器**：`tools/pack_beol.py` 的 FILES 已加入 `remote.js` 與 `desktop/`；`make_BEOL_Analysis*.py` 需在本機重跑 `python tools/pack_beol.py` 才會更新。
 
