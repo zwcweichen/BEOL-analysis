@@ -15,10 +15,41 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import __version__, data, build as B
 
 
+def _default(o):
+    """values json cannot write as they are (numpy scalars, dates, sets…)"""
+    import datetime as _dt
+    if hasattr(o, "item"):          # numpy scalar
+        return o.item()
+    if isinstance(o, (_dt.datetime, _dt.date, _dt.time)):
+        return o.isoformat(sep=" ") if isinstance(o, _dt.datetime) else o.isoformat()
+    if isinstance(o, (set, tuple)):
+        return list(o)
+    return str(o)
+
+
+def _clean(o):
+    """NaN / ±inf → null (JSON has no such numbers)"""
+    if isinstance(o, float):
+        return o if o == o and o not in (float("inf"), float("-inf")) else None
+    if isinstance(o, dict):
+        return {k: _clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_clean(v) for v in o]
+    return o
+
+
+def to_json(obj) -> bytes:
+    try:
+        return json.dumps(obj, ensure_ascii=False, allow_nan=False, default=_default).encode("utf-8")
+    except ValueError:
+        return json.dumps(_clean(obj), ensure_ascii=False, allow_nan=False, default=_default).encode("utf-8")
+
+
 class Job:
     def __init__(self):
         self.id = uuid.uuid4().hex[:12]
         self.state, self.stage, self.pct, self.result, self.error = "run", "", None, None, None
+        self.body = None   # encoded final answer, kept until the next job starts so a repeated request gets the same answer
 
 
 class State:
@@ -36,6 +67,8 @@ class State:
 
     def run_job(self, fn):
         job = Job()
+        for k in [k for k, j in self.jobs.items() if j.state != "run"]:   # finished jobs are only dropped here, never while their answer is being sent
+            self.jobs.pop(k, None)
         self.jobs[job.id] = job
 
         def work():
@@ -65,7 +98,7 @@ def _mk_handler(S: State):
             self.wfile.write(body)
 
         def _json(self, obj, code=200):
-            self._send(code, json.dumps(obj, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+            self._send(code, to_json(obj))
 
         def _authed(self):
             return self.headers.get("X-BEOL-Key") == S.token
@@ -102,14 +135,16 @@ def _mk_handler(S: State):
                 j = S.jobs.get(urllib.parse.parse_qs(u.query).get("id", [""])[0])
                 if not j:
                     return self._json({"error": "no such job"}, 404)
-                out = {"state": j.state, "stage": j.stage, "pct": j.pct}
-                if j.state == "done":
-                    out["result"] = j.result
-                    S.jobs.pop(j.id, None)
-                if j.state == "error":
-                    out["error"] = j.error
-                    S.jobs.pop(j.id, None)
-                return self._json(out)
+                if j.state == "run":
+                    return self._json({"state": "run", "stage": j.stage, "pct": j.pct})
+                if j.body is None:
+                    try:
+                        j.body = to_json({"state": "done", "result": j.result} if j.state == "done" else {"state": "error", "error": j.error})
+                    except Exception as e:     # the result could not be encoded: say so instead of dropping the connection
+                        traceback.print_exc()
+                        j.body = to_json({"state": "error", "error": f"結果無法傳送到介面（{type(e).__name__}: {e}）"})
+                    j.result = None
+                return self._send(200, j.body)
             self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
