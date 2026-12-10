@@ -1,7 +1,7 @@
 # BEOL_Analysis：Agent 接手文件
 
 > 給接手的 AI agent（或工程師）閱讀。讀完這份就能繼續開發，不必回頭看對話紀錄。
-> 版本：BEOL 分析戰報 **v3.15**（2026-12-11，新增桌面版 `desktop/`，見 0.2）。P1、P2 完成；**P3 結案回饋暫緩**（使用者決定）。主線：分析與戰報產出、使用者只提供資料的體驗。
+> 版本：BEOL 分析戰報 **v3.17**（2026-12-11，新增桌面版 `desktop/`，見 0.2；v3.16 點燈表可依 metal layer 排序）。P1、P2 完成；**P3 結案回饋暫緩**（使用者決定）。主線：分析與戰報產出、使用者只提供資料的體驗。
 
 ---
 
@@ -108,6 +108,8 @@ A 開發／製程整合主管 → B 使用者模擬（每版產 1～2 份**新**
 - **匯出檔案存到 exe 旁邊（v0.3.2，使用者要求）**：pywebview／WebView2 預設不處理瀏覽器下載，PPT 匯出「成功」但沒有檔案。`remote.js` 攔截所有 `<a download>` 的點擊（PptxGenJS、SheetJS `writeFile`、`App.download` 都走這條），把 blob POST 到 `/api/save`，Python 寫到 exe 所在資料夾（未打包時是目前工作目錄；不可寫入則改存使用者的 Downloads），同名檔自動加 (2)；提示訊息顯示路徑，點一下 `/api/reveal` 開啟資料夾。
 - **by Site value 何時可用**（使用者詢問，行為未改）：`S.siteLevel = dupRatio > 1.5`，也就是**寬表且同一片有多列（每列一個 site）**時才可切換。長表（Item／Value）一律先彙整成每片一列，所以按鈕停用（HTML 版也一樣）；桌面版 Python 路徑超過 15 萬列的 by-site 寬表也會先壓成每片一列。
 - **啟動畫面（v0.3.2）**：使用者回報單檔 exe 開啟要幾十秒（onefile 每次先解壓，加上防毒掃描）且期間沒有任何畫面。`make_BEOL_Desktop.py` 在 Windows 且 Python 有 Tcl/Tk 時加 `--splash splash.png`（PyInstaller bootloader 一啟動就顯示），`app.py` 在視窗 `shown` 事件呼叫 `pyi_splash.close()`；含 splash 打包失敗會自動改為不含再打一次；`--no-splash` 可關閉。**Linux 容器沒有 tkinter，這段未能實測。**要啟動快請用 `--onedir`。
+- **點燈表依 metal layer 排序（v3.16，2026-12-11）**：點燈表標題列新增「依類別／依 layer」切換（`S.sortBy`，存 `rpt-sortby`）。`RU.metalLayer(name)`：M n → M n；**Via N → M(N+`RU.VIA_UP`)**（預設 +1，V10 歸 M11 layer）；TVn → TMn；沒有層別 → 「未分層」排最後。`rowGroups(items, view)` 是畫面與 PPT 點燈表共用的列順序（layer 內依類別順序 Rs → Rc → … 再依名稱）。層別篩選按鈕在 layer 模式下改列 metal layer（`lkey`），切換模式時清空篩選。Trend 矩陣的層別篩選共用同一個 key，但矩陣本身的排列尚未改成依 layer。原始系統欄名（`[DCOP]06635.300 VA10CUET_5~~…`）還解析不出層別，等使用者填 `feedback/欄名規則_回饋表.xlsx` 後做欄名解析器。
+- **層別模糊比對（v3.17，使用者給的規則）**：M1→M1、ME10→M10、MV5→M5、V5→M6、VA4→M5。`rules.js` 的 `R.LAYER_PREFIX` 是前綴表（TM、TV、METAL/MET/ME/M、MV、VIA/VA/V，各有 `tok`、`fam`、`up`），`R.layerInfo(name)` → `{tok, metal, raw}`；`R.layer`（token，如 V10）與 `R.metalLayer`（歸屬的 metal layer，如 M11）都由它導出。前綴必須是完整字首（前面不能是英數字），所以 `HM1`、`P4MTHK` 不會被當成層別；會先去掉 `[DCOP]` 與站點號碼再比對。**MV 不加一**（MV5 屬於 M5）。舊的「字中間的 M1／V1」後備比對保留在最後一順位。31 個欄名（含截圖中的 DCOP 原始欄名）測過。之後新增前綴只要改這張表。
 - **一鍵打包**：`make_BEOL_Desktop.py`（由 `tools/pack_desktop.py` 產生，內嵌 desktop 原始碼與 BEOL_Report.html）：寫出 `BEOL_Desktop_src/` → `python -m pip` 安裝缺少的套件 → PyInstaller（預設 `--onefile`）→ 啟動 exe；版本相同時直接啟動。改過 desktop/ 或 src/ 後要重跑 pack_desktop.py。2026-12-11 使用者在 Windows 確認視窗可開；選檔篩選字串不可含 `/`（pywebview 限制，已修）。
 - **產生器**：`tools/pack_beol.py` 的 FILES 已加入 `remote.js` 與 `desktop/`；`make_BEOL_Analysis*.py` 需在本機重跑 `python tools/pack_beol.py` 才會更新。
 

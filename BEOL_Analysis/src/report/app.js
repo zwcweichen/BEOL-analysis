@@ -8,7 +8,7 @@
   const E = App.rptEngine, RU = App.rules;
   const S = (App.rpt = { file: '', src: null, dsRaw: null, ds: null, siteDs: [], links: [], cfg: null, res: null, siteLevel: false, grain: 'wafer', mode: 'wat',
     hl: { wat: 0, inline: 0 }, ov: 'mean', dens: 'auto', rowf: { abn: false, layers: [] }, hlf: { lv: 'all', group: '' }, collapsed: new Set(), trend: { mode: 'abn', x: 'seq', by: '' }, corr: { y: null, x: null, group: '全部' }, qt: { mode: 'abn' } });
-  App.VERSION = '3.15';
+  App.VERSION = '3.17';
   /** 知識庫建議開關（預設關）：關 = 建議檢查只列資料能互相對照的 item（同層／鄰層 inline、WAT、yield、機台），不給物理原因；開 = 加上知識庫的檢查與機制 */
   S.kbOn = !!App.store.get('rpt-kb-on', false);
   const $ = (id) => document.getElementById(id);
@@ -598,7 +598,30 @@
     for (const t of ['normal', 'compact']) if (ncol * CELLW[t] <= avail && nrow <= (t === 'normal' ? 14 : 28)) return t;
     return 'heat';
   }
-  const layersOf = (kind) => [...new Set(S.res.items.filter((i) => i.kind === kind).map((i) => RU.layer(i.name)).filter(Boolean))].sort(E.natCmp);
+  // v3.16 row order of the light table: by category (Rs, Rc, LK…) or by BEOL metal layer (M10: Con_M10, Rc_V9, SPA_M10, LK_M10…) — one switch, remembered
+  S.sortBy = App.store.get('rpt-sortby', 'cat') === 'layer' ? 'layer' : 'cat';
+  /** the layer an item is filed under: metal layer in by-layer mode (V10 → M11), the raw token (V10) otherwise */
+  const lkey = (name) => (S.sortBy === 'layer' ? RU.metalLayer(name) : RU.layer(name));
+  const layerCmp = (a, b) => { const ta = /^TM/.test(a) ? 1 : 0, tb = /^TM/.test(b) ? 1 : 0; return ta - tb || E.natCmp(a, b); };   // M1…M15, then TM
+  const layersOf = (kind) => [...new Set(S.res.items.filter((i) => i.kind === kind).map((i) => lkey(i.name)).filter(Boolean))].sort(layerCmp);
+  /** rows of a light table in display order → [{ id, label, note, its }] (shared by the page and the PPT) */
+  function rowGroups(items, view) {
+    const sorted = [...items].sort((a, b) => (/^other/.test(a.cat) ? 1 : 0) - (/^other/.test(b.cat) ? 1 : 0));
+    const out = new Map();
+    if (S.sortBy === 'layer') {
+      const catRank = new Map(); sorted.forEach((it) => { if (!catRank.has(it.cat)) catRank.set(it.cat, catRank.size); });
+      const keys = [...new Set(sorted.map((it) => RU.metalLayer(it.name)))].sort((a, b) => (!a ? 1 : 0) - (!b ? 1 : 0) || layerCmp(a, b));
+      for (const k of keys) out.set(`L:${k}`, { id: `L:${k}`, label: k ? `${k} layer` : '未分層（欄名沒有層別）', note: '', its: [] });
+      for (const it of sorted) out.get(`L:${RU.metalLayer(it.name)}`).its.push(it);
+      for (const g of out.values()) g.its.sort((a, b) => catRank.get(a.cat) - catRank.get(b.cat) || E.natCmp(short(a.name), short(b.name)));
+    } else {
+      for (const it of sorted) {
+        if (!out.has(it.cat)) { const m = it.metric; out.set(it.cat, { id: it.cat, label: RU.byId(it.cat).label, note: view === 'var' ? '×' : m === 'fold' ? '×（median 倍數）' : m === 'rate' ? `固定值 ${f4(it.target)}` : 'σ', its: [] }); }
+        out.get(it.cat).its.push(it);
+      }
+    }
+    return [...out.values()].filter((g) => g.its.length);
+  }
   const rowAbn = (it, view) => S.res.groups.some((g) => S.cfg.cips.some((p) => { const x = S.res.cells[it.name][g][p]; return isAbnL(view === 'var' ? x.varLevel : x.level); }));
   /** short number for heat cells: "+2.6", "×8.9", "+13" */
   const heatTxt = (x) => (x.level === 'na' ? '' : x.metric === 'fold' ? `×${x.fold < 10 ? x.fold.toFixed(1) : Math.round(x.fold)}` : x.metric === 'rate' ? `${x.diff >= 0 ? '+' : '−'}${Math.abs(x.diff).toFixed(Math.abs(x.diff) < 10 ? 1 : 0)}` : `${x.k >= 0 ? '+' : '−'}${Math.abs(x.k).toFixed(1)}`);
@@ -608,22 +631,19 @@
     let items = r.items.filter((i) => i.kind === kind);
     if (!items.length) return '';
     if (S.rowf.abn) items = items.filter((it) => rowAbn(it, view));
-    if (S.rowf.layers.length) items = items.filter((it) => S.rowf.layers.includes(RU.layer(it.name)));
+    if (S.rowf.layers.length) items = items.filter((it) => S.rowf.layers.includes(lkey(it.name)));
     const multi = c.cips.length > 1, heat = dens === 'heat';
     const kl = { wat: 'WAT item', inline: 'Inline item', yield: 'Yield item' }[kind] || 'item';
     const head = c.groupCol
       ? `<tr><th>${kl}<span class="sub">${esc(c.groupCol)} →</span></th>${r.groups.map((g) => c.cips.map((p) => `<th>${esc(g)}${multi ? `<span class="sub">${esc(p)}</span>` : ''}</th>`).join('')).join('')}</tr>`
       : `<tr><th>${kl}<span class="sub">不分組</span></th>${c.cips.map((p) => `<th>${esc(p)}<span class="sub">vs ${esc(c.baseline)}</span></th>`).join('')}</tr>`;
-    const byCat = new Map();
-    [...items].sort((a, b) => (/^other/.test(a.cat) ? 1 : 0) - (/^other/.test(b.cat) ? 1 : 0)).forEach((it) => { if (!byCat.has(it.cat)) byCat.set(it.cat, []); byCat.get(it.cat).push(it); });
     const ncol = 1 + r.groups.length * c.cips.length;
     const colAbn = {}; r.groups.forEach((g) => c.cips.forEach((p) => (colAbn[`${g}|${p}`] = { y: 0, o: 0 })));
     let body = '';
-    for (const [cat, its] of byCat) {
-      const m = its[0].metric, open = !S.collapsed.has(`${kind}|${cat}`);
-      const unitNote = view === 'var' ? '×' : m === 'fold' ? '×（median 倍數）' : m === 'rate' ? `固定值 ${f4(its[0].target)}` : 'σ';
+    for (const { id: cat, label: glabel, note: unitNote, its } of rowGroups(items, view)) {
+      const open = !S.collapsed.has(`${kind}|${cat}`);
       const nAbn = its.filter((it) => rowAbn(it, view)).length;
-      body += `<tr class="cat ${open ? '' : 'closed'}" data-cat="${esc(`${kind}|${cat}`)}" title="點一下收合／展開"><td colspan="${ncol}"><i class="tri">${open ? '▾' : '▸'}</i>${esc(RU.byId(cat).label)}<span>　${esc(unitNote)}</span>${!open ? `<span class="muted">　${its.length} 個 item${nAbn ? `，<b class="o">${nAbn} 個異常</b>` : ''}</span>` : ''}</td></tr>`;
+      body += `<tr class="cat ${open ? '' : 'closed'}" data-cat="${esc(`${kind}|${cat}`)}" title="點一下收合／展開"><td colspan="${ncol}"><i class="tri">${open ? '▾' : '▸'}</i>${esc(glabel)}<span>　${esc(unitNote)}</span>${!open ? `<span class="muted">　${its.length} 個 item${nAbn ? `，<b class="o">${nAbn} 個異常</b>` : ''}</span>` : ''}</td></tr>`;
       if (!open) {
         for (const it of its) for (const g of r.groups) for (const p of c.cips) { const x = r.cells[it.name][g][p], l = view === 'var' ? x.varLevel : x.level; if (l === 'orange') colAbn[`${g}|${p}`].o++; else if (l === 'yellow') colAbn[`${g}|${p}`].y++; }
         continue;
@@ -1053,6 +1073,7 @@ ${linkChip()}</div>`;
       ${ctrlBar()}
       <div class="dash ${stack ? 'stack' : `has-split${S.splitW ? ' split' : ''}`}" ${!stack && S.splitW ? `style="--ovw:${S.splitW}px"` : ''}>
         <section class="pane ov"><div class="pane-h"><b>點燈表</b><span class="muted small">${its.length} item${c.groupCol ? ` × ${r.groups.length} ${esc(c.groupCol)}` : ''}${multiCip(c) ? ` × ${c.cips.length} CIP` : ''}</span><span class="spacer"></span>${ovToggle}
+            ${layers.length > 1 ? `<span class="seg sm" title="列的排序：依類別（Rs、Rc、LK…）或依 BEOL metal layer（M11 layer＝Con M11、Rc V10、SPA M11、LK M11…；Via N 歸在 Metal N+1）"><button data-sortby="cat" class="${S.sortBy === 'cat' ? 'on' : ''}">依類別</button><button data-sortby="layer" class="${S.sortBy === 'layer' ? 'on' : ''}">依 layer</button></span>` : ''}
             <span class="seg sm" title="密度：自動依欄數決定；熱圖模式綠格只顯示顏色，數字在滑鼠提示"><button data-dens="auto" class="${S.dens === 'auto' ? 'on' : ''}">自動</button><button data-dens="normal" class="${S.dens === 'normal' ? 'on' : ''}">標準</button><button data-dens="compact" class="${S.dens === 'compact' ? 'on' : ''}">緊湊</button><button data-dens="heat" class="${S.dens === 'heat' ? 'on' : ''}">熱圖</button></span></div>
           ${its.length > 8 || layers.length > 2 ? `<div class="ov-f"><span class="chip ${S.rowf.abn ? 'on' : ''}" data-rabn="1">只看異常 item（${nAbnRows}）</span>${layers.length > 1 ? `<span class="lyrs"><span class="lab">層別</span>${layers.map((L) => `<span class="chip ${S.rowf.layers.includes(L) ? 'on' : ''}" data-rlayer="${esc(L)}">${esc(L)}</span>`).join('')}</span>` : ''}</div>` : ''}
           <div class="ov-body">${lightTable(mode, view, dens) || '<div class="empty" style="padding:30px">篩選後沒有 item</div>'}</div></section>
@@ -1073,6 +1094,7 @@ ${linkChip()}</div>`;
     const gl = el.querySelector('[data-golink]'); if (gl) gl.onclick = () => showTab('setup');
     el.querySelectorAll('[data-ov]').forEach((b) => (b.onclick = () => { S.ov = b.dataset.ov; renderReport(); }));
     el.querySelectorAll('[data-dens]').forEach((b) => (b.onclick = () => { S.dens = b.dataset.dens; renderReport(); }));
+    el.querySelectorAll('[data-sortby]').forEach((b) => (b.onclick = () => { if (S.sortBy === b.dataset.sortby) return; S.sortBy = b.dataset.sortby; App.store.set('rpt-sortby', S.sortBy); S.rowf.layers = []; S.dirty = { ...(S.dirty || {}), trend: true }; renderReport(); }));
     el.querySelectorAll('[data-rabn]').forEach((b) => (b.onclick = () => { S.rowf.abn = !S.rowf.abn; renderReport(); }));
     el.querySelectorAll('[data-rlayer]').forEach((b) => (b.onclick = () => { const L = b.dataset.rlayer; S.rowf.layers = S.rowf.layers.includes(L) ? S.rowf.layers.filter((x) => x !== L) : [...S.rowf.layers, L]; renderReport(); }));
     el.querySelectorAll('tr.cat[data-cat]').forEach((t) => (t.onclick = () => { const k = t.dataset.cat; S.collapsed.has(k) ? S.collapsed.delete(k) : S.collapsed.add(k); renderReport(); }));
@@ -1617,7 +1639,7 @@ ${linkChip()}</div>`;
     el.querySelectorAll('.js-plotly-plot').forEach((p) => Plotly.purge(p));
     const mine = sortLayer(r.items.filter((i) => i.kind === mode));
     const abn = mine.filter((it) => isAbnL(itemWorst(it, mode)));
-    const lf = (a) => (S.rowf.layers.length ? a.filter((it) => S.rowf.layers.includes(RU.layer(it.name))) : a);
+    const lf = (a) => (S.rowf.layers.length ? a.filter((it) => S.rowf.layers.includes(lkey(it.name))) : a);
     const list = lf(S.trend.mode === 'abn' ? abn : S.trend.mode === 'all' ? mine : r.items);
     const chips = [['abn', `異常與觀察（${abn.length}）`], ['all', `全部 ${MOD[mode]}（${mine.length}）`]];
     if (r.items.length > mine.length) chips.push(['inl', `全部 item（${r.items.length}）`]);
@@ -1819,10 +1841,9 @@ body{background:#f4f6f9}.report{background:#fff;border:1px solid #e3e7ee;border-
     const headLines = 1 + (c.groupCol ? 1 : 1) + (nInHead ? 1 : 0);
     const lineH = (fs, lines, margin) => (lines * fs * 1.2 + 2 * margin) / 72 + 0.02;
     const buildRows = (view, fs) => {
-      const rows = [], byCatP = new Map();
-      [...its].sort((a, b) => (/^other/.test(a.cat) ? 1 : 0) - (/^other/.test(b.cat) ? 1 : 0)).forEach((it) => { if (!byCatP.has(it.cat)) byCatP.set(it.cat, []); byCatP.get(it.cat).push(it); });
-      for (const [cat, catIts] of byCatP) {
-        rows.push([{ text: RU.byId(cat).label, options: { colspan: nc + 1, fill: { color: 'F2F2F2' }, color: MUTED, bold: true, fontSize: Math.min(9, fs) } }]);
+      const rows = [];
+      for (const { label: glabel, its: catIts } of rowGroups(its, view)) {   // same order as on screen (by category or by metal layer)
+        rows.push([{ text: glabel, options: { colspan: nc + 1, fill: { color: 'F2F2F2' }, color: MUTED, bold: true, fontSize: Math.min(9, fs) } }]);
         for (const it of catIts) rows.push([{ text: short(it.name), options: { bold: true, align: 'left', fontSize: fs } }, ...r.groups.flatMap((g) => c.cips.map((p) => {
           const x = r.cells[it.name][g][p];
           const lvl = view === 'var' ? x.varLevel : x.level;

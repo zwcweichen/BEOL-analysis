@@ -165,12 +165,36 @@
   };
 
 
-  /** layer token, e.g. M12, V12, TM1, TV2, CT, PO */
-  R.layer = (name) => {
-    const s = R.parseName(name).short.replace(/VIA[_\- ]?(\d+)/ig, 'V$1').replace(/MET(?:AL)?[_\- ]?(\d+)/ig, 'M$1');   // VIA2 → V2, METAL3 → M3
-    const m = s.match(/(?:^|[_\-\s])((?:TM|TV|M|V)\d+)(?:[_\-\s]|$)/i) || s.match(/((?:TM|TV|M|V)\d+)/i);
-    return m ? m[1].toUpperCase() : '';
+  /** v3.17 layer prefixes seen in fab stage names and item names → what they mean. Matched as a whole prefix right before the layer number
+   *  (`ME10`, `VA4`, `MV5`), never inside a longer word (`HM1`, `P4MTHK` are not layers). `up` = how many metal layers above its own number
+   *  the item is filed under: a via sits below the next metal, so V5 / VA4 → M6 / M5; MV (the via half of a dual-damascene Metal N) stays in Metal N. */
+  R.LAYER_PREFIX = [
+    { rx: 'TM', tok: 'TM', fam: 'TM', up: 0 },
+    { rx: 'TV', tok: 'TV', fam: 'TM', up: 0 },
+    { rx: 'METAL|MET|ME|M', tok: 'M', fam: 'M', up: 0 },
+    { rx: 'MV', tok: 'M', fam: 'M', up: 0 },
+    { rx: 'VIA|VA|V', tok: 'V', fam: 'M', up: 1 },
+  ];
+  R.VIA_UP = 1;   // kept for callers; the table above is the rule
+  const LP_RX = new RegExp(`(?<![A-Za-z0-9])(${R.LAYER_PREFIX.map((p) => p.rx).join('|').split('|').sort((x, y) => y.length - x.length).join('|')})[_\\- ]?(\\d{1,2})(?!\\d)`, 'i');
+  const lpOf = (pre) => { const u = pre.toUpperCase(); return R.LAYER_PREFIX.find((p) => p.rx.split('|').includes(u)); };
+  /** → { tok: 'V10' (kind of layer + number), metal: 'M11' (the BEOL metal layer it belongs to), raw: 'VA10' } or null */
+  R.layerInfo = (name) => {
+    const full = String(name).replace(/^\s*[\[【][^\]】]*[\]】]\s*/, '').replace(/^\d{3,}(?:\.\d+)?\s+/, '');   // drop "[DCOP]" and the station number "06635.300 "
+    const short = R.parseName(name).short;
+    for (const s of [short, full]) {
+      const m = s.match(LP_RX); if (!m) continue;
+      const p = lpOf(m[1]), n = +m[2];
+      return { tok: `${p.tok}${n}`, metal: `${p.fam}${n + p.up}`, raw: `${m[1].toUpperCase()}${n}` };
+    }
+    const m = short.match(/((?:TM|TV|M|V)\d+)/i);   // last resort, as before v3.17: a token glued inside a word
+    if (m) { const p = lpOf(m[1].replace(/\d+/, '')), n = +m[1].replace(/\D+/, ''); return { tok: `${p.tok}${n}`, metal: `${p.fam}${n + p.up}`, raw: m[1].toUpperCase() }; }
+    return null;
   };
+  /** layer token, e.g. M12, V12, TM1, TV2 ('' when the name carries none) */
+  R.layer = (name) => { const i = R.layerInfo(name); return i ? i.tok : ''; };
+  /** BEOL metal layer an item belongs to (M1 → M1, ME10 → M10, MV5 → M5, V5 → M6, VA4 → M5, TV1 → TM1) */
+  R.metalLayer = (name) => { const i = R.layerInfo(name); return i ? i.metal : ''; };
 
   /** classify a column → { cat, conf } ; conf 0..1 */
   R.classify = (name, kind) => {   // v3.14: optional kind restricts the search to one module (user dragged the item into WAT／Inline／Yield)
