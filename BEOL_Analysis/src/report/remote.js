@@ -72,11 +72,15 @@
       columns: src.columns.map((c) => ({ idx: c.idx, name: c.name, type: c.type, role: c.role, block: c.block || '' })),
     };
     const res = await poll((await api('/api/build', defs)).job, (stage, pct) => st('table', pct));
-    const P = res.ds, names = P.columns.map((c) => c.name), isDt = P.columns.map((c) => c.type === 'datetime');
-    const cols = names.map((n, k) => (isDt[k] ? P.data[n].map((v) => (v == null ? null : utcToLocal(v))) : P.data[n]));
-    const rows = new Array(P.n);
-    for (let i = 0; i < P.n; i++) { const o = {}; for (let k = 0; k < names.length; k++) o[names[k]] = cols[k][i]; rows[i] = o; }
-    const ds = { id: App.uid('ds'), name: P.name, kind: 'wafer', sourceId: src.id, columns: P.columns, rows };
+    const toDs = (P) => {   // column-oriented payload → row objects
+      const names = P.columns.map((c) => c.name), isDt = P.columns.map((c) => c.type === 'datetime');
+      const cols = names.map((n, k) => (isDt[k] ? P.data[n].map((v) => (v == null ? null : utcToLocal(v))) : P.data[n]));
+      const rows = new Array(P.n);
+      for (let i = 0; i < P.n; i++) { const o = {}; for (let k = 0; k < names.length; k++) o[names[k]] = cols[k][i]; rows[i] = o; }
+      return { id: App.uid('ds'), name: P.name, kind: P.kind || 'wafer', sourceId: src.id, columns: P.columns, rows };
+    };
+    const ds = toDs(res.ds), rows = ds.rows;
+    const dsSite = res.dsSite ? toDs(res.dsSite) : null;   // wafer × site table for "by Site value" (long data)
     App.state.datasets = [ds];
     for (const [item, sp] of Object.entries(res.specs || {})) {
       const ex = App.state.specs[item];
@@ -91,7 +95,8 @@
     src.remote.info = res.info;
     if (res.info && res.info.longFallback) { src.format = 'wide'; src.longFallback = res.info.longFallback; }
     const siteDs = wiw.size ? [{ id: App.uid('ds'), name: 'within-wafer σ (python)', kind: 'site', columns: [], rows: [], wiw }] : [];
-    return { src, ds, siteDs };
+    if (res.info && res.info.siteNote) App.toast(res.info.siteNote, 'err', 7000);
+    return { src, ds, siteDs, dsSite };
   };
   // ---------------------------------------------------------------- column picker for very large sheets
   const esc = App.esc;

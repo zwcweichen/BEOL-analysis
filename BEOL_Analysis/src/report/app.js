@@ -8,7 +8,7 @@
   const E = App.rptEngine, RU = App.rules;
   const S = (App.rpt = { file: '', src: null, dsRaw: null, ds: null, siteDs: [], links: [], cfg: null, res: null, siteLevel: false, grain: 'wafer', mode: 'wat',
     hl: { wat: 0, inline: 0 }, ov: 'mean', dens: 'auto', rowf: { abn: false, layers: [] }, hlf: { lv: 'all', group: '' }, collapsed: new Set(), trend: { mode: 'abn', x: 'seq', by: '' }, corr: { y: null, x: null, group: '全部' }, qt: { mode: 'abn' } });
-  App.VERSION = '3.17';
+  App.VERSION = '3.18';
   /** 知識庫建議開關（預設關）：關 = 建議檢查只列資料能互相對照的 item（同層／鄰層 inline、WAT、yield、機台），不給物理原因；開 = 加上知識庫的檢查與機制 */
   S.kbOn = !!App.store.get('rpt-kb-on', false);
   const $ = (id) => document.getElementById(id);
@@ -208,14 +208,14 @@
     if (jmpGuard(file)) return;
     try {
       const t0 = performance.now();
-      const { src, ds, siteDs } = await E.load(file, sheet, (st, pct) => progress(st, pct, file));
+      const { src, ds, siteDs, dsSite } = await E.load(file, sheet, (st, pct) => progress(st, pct, file));
       await progress('config', null, file);
-      S.file = file.name; S._file = file; S.src = src; S.dsRaw = ds; S.siteDs = siteDs; S.links = []; S.prep = E.prepDefault(); S.prepItem = null;
+      S.file = file.name; S._file = file; S.src = src; S.dsRaw = ds; S.dsSite = dsSite || null; S.siteDs = siteDs; S.links = []; S.prep = E.prepDefault(); S.prepItem = null;
       $('btnLink').disabled = false;
       S.cfg = E.autoConfig(ds); itemSel.clear();
       S.mode = S.cfg.mode;
-      S.siteLevel = E.dupRatio(ds, S.cfg.waferCol) > 1.5;
-      if (S.siteLevel && !siteDs.length) S.siteDs = [ds];      // wide by-site table → within-wafer stats from the table itself
+      S.siteLevel = !!S.dsSite || E.dupRatio(ds, S.cfg.waferCol) > 1.5;   // long data: a separate wafer × site table (S.dsSite); wide by-site data: the table itself
+      if (S.siteLevel && !S.dsSite && !siteDs.length) S.siteDs = [ds];      // wide by-site table → within-wafer stats from the table itself
       S.grain = 'wafer';
       applyGrain();
       $('fileChip').textContent = src.remote ? `${file.name} · ${src.remote.nRows.toLocaleString()} 列${ds.rows.length !== src.remote.nRows ? `（${ds.rows.length.toLocaleString()} 片）` : ''}` : `${file.name} · ${ds.rows.length.toLocaleString()} 列`;
@@ -227,14 +227,45 @@
       console.info(`load ${file.name}: ${Math.round(performance.now() - t0)} ms`);
     } catch (e) { if (e.cancelled) App.toast(e.message); else { console.error(e); App.toast(`讀取失敗：${e.message}`, 'err'); } } finally { busy(''); $('busy').classList.remove('prog'); }
   }
-  function applyGrain() { S.dsBase = S.siteLevel && S.grain === 'wafer' ? E.toWafer(S.dsRaw, S.cfg.waferCol) : S.dsRaw; applyPrep(); }
+  function applyGrain() {
+    if (S.dsSite) { syncSiteCols(); S.dsBase = S.grain === 'site' ? S.dsSite : S.dsRaw; }
+    else S.dsBase = S.siteLevel && S.grain === 'wafer' ? E.toWafer(S.dsRaw, S.cfg.waferCol) : S.dsRaw;
+    applyPrep();
+  }
+  /** long data: columns added to (or removed from) the wafer table after import — linked files — are mirrored onto the wafer × site table */
+  function syncSiteCols() {
+    const W = S.dsRaw, D = S.dsSite, wc = S.cfg.waferCol; if (!D || !wc) return;
+    const own = new Set(D.columns.filter((c) => c.role === 'site' || c.role === 'x' || c.role === 'y').map((c) => c.name));
+    const isItem = new Set(D.columns.filter((c) => c.role === 'measure' && !c.linked && !c._fromWafer).map((c) => c.name));
+    const want = W.columns.filter((c) => !c.count && !own.has(c.name) && !isItem.has(c.name));
+    const have = new Set(D.columns.map((c) => c.name)), wantSet = new Set(want.map((c) => c.name));
+    const add = want.filter((c) => !have.has(c.name)), drop = D.columns.filter((c) => c._fromWafer && !wantSet.has(c.name)).map((c) => c.name);
+    if (!add.length && !drop.length) return;
+    const byW = new Map(W.rows.map((r) => [r[wc], r]));
+    for (const r of D.rows) { const w = byW.get(r[wc]); for (const c of add) r[c.name] = w ? w[c.name] : null; for (const n of drop) delete r[n]; }
+    D.columns = D.columns.filter((c) => !drop.includes(c.name)).concat(add.map((c) => ({ ...c, _fromWafer: true })));
+  }
+  /** v3.18 switch between by Wafer mean and by Site value from the report / trend pages (same setting as the setup page) */
+  async function setGrain(g) {
+    if (!S.siteLevel || S.grain === g || !S.res) return;
+    S.grain = g; busy(g === 'site' ? '改用 by Site value 重新計算…' : '改用 by Wafer mean 重新計算…');
+    await new Promise((r) => setTimeout(r, 30));
+    try { applyGrain(); await generate(); } finally { busy(''); }
+  }
+  const grainSeg = () => (S.siteLevel ? `<span class="seg sm grain-seg" title="資料粒度：by Wafer＝每片一個平均值（點＝wafer）；by Site＝每個量測點一個值（點＝site，N 是點數）。點燈表、Trend 與匯出的 PPT 都跟著這個設定。"><button data-grain2="wafer" class="${S.grain === 'wafer' ? 'on' : ''}">by Wafer</button><button data-grain2="site" class="${S.grain === 'site' ? 'on' : ''}">by Site</button></span>` : '');
+  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-grain2]'); if (b) setGrain(b.dataset.grain2); });
+  const nUnit = () => (S.grain === 'site' && S.siteLevel ? 'pts' : 'pcs');
+  const nWord = () => (S.grain === 'site' && S.siteLevel ? '點' : '片');
   // ================================================================ v3.2 data pre-processing (duplicates / unit scale / extreme outliers) — system warns, user confirms
+  const bySite = () => S.grain === 'site' && S.siteLevel;
+  const prepEff = (p = S.prep) => (bySite() ? { ...p, dup: 'keep' } : p);   // never merge 'duplicate' wafers when every row is a site
   function applyPrep() {
     if (!S.prep) S.prep = E.prepDefault();
     const base = E.prepScanBase(S.dsBase, S.cfg);
-    const dsA = E.applyPrep(S.dsBase, S.cfg, S.prep, 'pre');
+    if (bySite()) base.dups = [];   // v3.18 by Site value: several rows per wafer are the sites, not duplicates
+    const dsA = E.applyPrep(S.dsBase, S.cfg, prepEff(), 'pre');
     S.prepScan = { ...base, outliers: E.prepScanOutliers(dsA, S.cfg, S.prep.excl) };
-    S.ds = E.applyPrep(S.dsBase, S.cfg, S.prep, 'all');
+    S.ds = E.applyPrep(S.dsBase, S.cfg, prepEff(), 'all');
     prepBadge();
   }
   /** what still waits for the user's decision */
@@ -291,7 +322,7 @@
     host.querySelector('[data-pnone]').onclick = () => tbl.querySelectorAll('input[type=checkbox]').forEach((x) => (x.checked = false));
     host.querySelector('[data-prestore]').onclick = () => { [...p.excl].filter((k) => k.endsWith(`|${cur}`)).forEach((k) => p.excl.delete(k)); redo(); };
     // chart: wafer order on x, value on y (log for fold); flagged = red ring, excluded = grey cross, click / box-select adds to the list
-    const rowsA = E.applyPrep(S.dsBase, c, p, 'pre').rows.filter((r) => num(r[cur]) != null), ord = orderRows(rowsA);
+    const rowsA = E.applyPrep(S.dsBase, c, prepEff(p), 'pre').rows.filter((r) => num(r[cur]) != null), ord = orderRows(rowsA);
     const flag = new Map(o.rows.map((r) => [r.wafer, r]));
     const pts = ord.map((r, i) => ({ i, w: r[c.waferCol], g: c.groupCol ? E.cat(r[c.groupCol]) : '全部', cd: E.cat(r[c.condCol]), v: r[cur] }));
     const data = [];
@@ -480,7 +511,7 @@
     host.querySelectorAll('[data-unlink]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); unlink(a.dataset.unlink); }));
     const lb = host.querySelector('[data-link2]'); if (lb) lb.onclick = () => $('file2').click();
     host.querySelectorAll('[data-grain]').forEach((b) => (b.onclick = () => { S.grain = b.dataset.grain; applyGrain(); renderSetup(); }));
-    $('sWafer').onchange = (e) => { c.waferCol = e.target.value; S.siteLevel = E.dupRatio(S.dsRaw, c.waferCol) > 1.5; applyGrain(); renderSetup(); };
+    $('sWafer').onchange = (e) => { c.waferCol = e.target.value; S.siteLevel = !!S.dsSite || E.dupRatio(S.dsRaw, c.waferCol) > 1.5; applyGrain(); renderSetup(); };
     $('sDate').onchange = (e) => { c.dateCol = e.target.value || null; };
     host.querySelectorAll('[data-tool]').forEach((x) => (x.onchange = () => { const cand = E.toolCandidates(S.ds, c); const cur = new Set(Array.isArray(c.toolCols) ? c.toolCols : cand.filter((q) => q.auto === 'tool').map((q) => q.name)); if (x.checked) cur.add(x.dataset.tool); else cur.delete(x.dataset.tool); c.toolCols = [...cur]; renderSetup(); }));
     $('sGroup').onchange = (e) => { c.groupCol = e.target.value || ''; };
@@ -1032,7 +1063,7 @@
       <label>比較欄 <select id="rCond">${opt(condCands(), c.condCol)}</select></label>
       <label>BSL <select id="rBase">${opt(condVals, c.baseline)}</select></label>
       <span class="lab">CIP</span><span class="chips">${condVals.filter((v) => v !== c.baseline).map((v) => `<span class="chip ${c.cips.includes(v) ? 'on' : ''}" data-rcip="${esc(v)}">${esc(v)}</span>`).join('')}</span>
-${linkChip()}</div>`;
+${S.siteLevel ? `<span class="lab">粒度</span>${grainSeg()}` : ''}${linkChip()}</div>`;
   }
   function bindCtrl(el) {
     const c = S.cfg;
@@ -1069,7 +1100,7 @@ ${linkChip()}</div>`;
     el.innerHTML = `${prepBanner()}
       <div class="r-head"><div><h1>BEOL ${MOD[mode]} 戰報：${esc(c.cips.join('、'))}（CIP） vs ${esc(c.baseline)}（BSL）</h1>
         <div class="kcs">${countPills(mode)}</div></div>
-        <div class="meta">資料：${esc(S.file)}<br>${r.dateRange ? `期間：${d(r.dateRange[0])} ～ ${d(r.dateRange[1])}<br>` : ''}wafer 數：${Object.entries(r.nWafer).map(([k, v]) => `${esc(k)} ${v.toLocaleString()}`).join('、')}</div></div>
+        <div class="meta">資料：${esc(S.file)}<br>${r.dateRange ? `期間：${d(r.dateRange[0])} ～ ${d(r.dateRange[1])}<br>` : ''}${S.grain === 'site' && S.siteLevel ? '量測點數（by Site value）' : 'wafer 數'}：${Object.entries(r.nWafer).map(([k, v]) => `${esc(k)} ${v.toLocaleString()}`).join('、')}</div></div>
       ${ctrlBar()}
       <div class="dash ${stack ? 'stack' : `has-split${S.splitW ? ' split' : ''}`}" ${!stack && S.splitW ? `style="--ovw:${S.splitW}px"` : ''}>
         <section class="pane ov"><div class="pane-h"><b>點燈表</b><span class="muted small">${its.length} item${c.groupCol ? ` × ${r.groups.length} ${esc(c.groupCol)}` : ''}${multiCip(c) ? ` × ${c.cips.length} CIP` : ''}</span><span class="spacer"></span>${ovToggle}
@@ -1650,6 +1681,7 @@ ${linkChip()}</div>`;
         <span>顯示</span><span class="chips">${chips.map(([k, l]) => `<span class="chip ${S.trend.mode === k ? 'on' : ''}" data-mode="${k}">${l}</span>`).join('')}</span>
         ${layers.length > 1 ? `<span>層別</span><span class="chips">${layers.map((L) => `<span class="chip ${S.rowf.layers.includes(L) ? 'on' : ''}" data-rlayer="${esc(L)}">${esc(L)}</span>`).join('')}</span>` : ''}
         ${trendXCtrl()}
+        ${S.siteLevel ? `<span>粒度</span>${grainSeg()}` : ''}
       </div>
       ${G.length === 1 ? `<span>欄數</span><span class="chips">${[2, 3, 4, 5].map((n) => `<span class="chip ${cols === n ? 'on' : ''}" data-cols="${n}">${n}</span>`).join('')}</span>` : ''}
       ${list.length ? (G.length === 1
@@ -1786,7 +1818,7 @@ body{background:#f4f6f9}.report{background:#fff;border:1px solid #e3e7ee;border-
 @media print{.report{border:0;margin:0;padding:0}}</style></head>
 <body><div class="report">
 <div class="r-head"><div><h1>${esc(title)}</h1><div class="kcs">${kpiChips(mode)}</div></div>
-<div class="meta">資料：${esc(S.file)}<br>${r.dateRange ? `期間：${d(r.dateRange[0])} ～ ${d(r.dateRange[1])}<br>` : ''}wafer 數：${Object.entries(r.nWafer).map(([k, v]) => `${esc(k)} ${v.toLocaleString()}`).join('、')}<br>產生：${App.fmtDate(new Date())}</div></div>
+<div class="meta">資料：${esc(S.file)}<br>${r.dateRange ? `期間：${d(r.dateRange[0])} ～ ${d(r.dateRange[1])}<br>` : ''}${S.grain === 'site' && S.siteLevel ? '量測點數（by Site value）' : 'wafer 數'}：${Object.entries(r.nWafer).map(([k, v]) => `${esc(k)} ${v.toLocaleString()}`).join('、')}<br>產生：${App.fmtDate(new Date())}</div></div>
 <div class="r-sec">總覽點燈表${c.groupCol ? `（依 ${esc(c.groupCol)} 分組）` : ''}</div>
 <div class="xov">${lightTable(mode, 'mean', ncolX > 8 ? 'compact' : 'normal')}${mode === 'inline' ? lightTable('inline', 'var', ncolX > 8 ? 'compact' : 'normal') : ''}</div>
 <div class="r-sec">異常 HL（${fs.length}）</div>${cards.join('') || '<div class="ok-box">✔ 全部在綠燈範圍內</div>'}
@@ -1831,13 +1863,18 @@ body{background:#f4f6f9}.report{background:#fff;border:1px solid #e3e7ee;border-
     const { r, c, SW, SH, BLUE, LVC, GREY, LINE, FONT, pptx } = K, MUTED = '595959';
     const its = r.items.filter((i) => i.kind === m);
     const views = m === 'inline' ? [['mean', '點燈表（均值 K-shift）'], ['var', '變異比較（W2W／WIW σ 倍數）']] : [['mean', '點燈表']];
-    const nc = r.groups.length * c.cips.length, colW0 = 2.1, colW = Math.min(1.6, (SW - 1.2 - colW0) / Math.max(1, nc));
+    // v3.18 item column as wide as the longest name needs (long names such as "IM_THK_CU @ 07820.050 TMCUCMP_5" used to wrap to two lines and push the table off the slide),
+    // up to what the value columns can spare; CJK characters count double
+    const nc = r.groups.length * c.cips.length;
+    const nameW = Math.max(0, ...its.map((it) => [...short(it.name)].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e80 ? 2 : 1), 0)));
+    const colW0 = Math.max(2.1, Math.min(nameW * 0.092 + 0.3, 5.2, SW - 1.2 - nc * 0.95));
+    const colW = Math.min(1.6, (SW - 1.2 - colW0) / Math.max(1, nc));
     const many = nc > 8;
     const colN = r.groups.flatMap((g) => c.cips.map((p) => { const ns = new Set(its.map((it) => r.cells[it.name][g][p]).filter((x) => x.level !== 'na').map((x) => x.n)); return ns.size === 1 ? [...ns][0] : null; }));
     const nInHead = colN.length > 0 && colN.every((n) => n != null);
     const hcell = (text, hfs, align = 'center') => ({ text, options: { bold: true, color: 'FFFFFF', fill: { color: BLUE }, align, fontSize: hfs } });
     const headRow = (hfs) => [hcell(`${MOD[m]} item${c.groupCol ? `\n${c.groupCol} →` : ''}`, hfs, 'left'),
-      ...r.groups.flatMap((g) => c.cips.map((p) => hcell(c.groupCol ? (c.cips.length > 1 ? `${g}\n${p}` : g) : `${p}\nvs ${c.baseline}`, hfs))).map((h, i) => (nInHead ? { ...h, text: `${h.text}\n${colN[i]}pcs` } : h))];
+      ...r.groups.flatMap((g) => c.cips.map((p) => hcell(c.groupCol ? (c.cips.length > 1 ? `${g}\n${p}` : g) : `${p}\nvs ${c.baseline}`, hfs))).map((h, i) => (nInHead ? { ...h, text: `${h.text}\n${colN[i]}${nUnit()}` } : h))];
     const headLines = 1 + (c.groupCol ? 1 : 1) + (nInHead ? 1 : 0);
     const lineH = (fs, lines, margin) => (lines * fs * 1.2 + 2 * margin) / 72 + 0.02;
     const buildRows = (view, fs) => {
@@ -1850,7 +1887,7 @@ body{background:#f4f6f9}.report{background:#fff;border:1px solid #e3e7ee;border-
           const fill = { color: lvl === 'orange' ? 'FBE3DA' : lvl === 'yellow' ? 'FBF1D8' : 'FFFFFF' };
           if (view === 'var') { const t = [x.sdRatio != null ? `W2W ×${x.sdRatio.toFixed(1)}` : '', x.wiwRatio != null ? `WIW ×${x.wiwRatio.toFixed(1)}` : ''].filter(Boolean).join('\n') || '—'; return { text: t, options: { color: LVC[lvl] || GREY, bold: true, align: 'center', fontFace: 'Arial', fontSize: fs, fill } }; }
           const main = { text: shiftTxt(x), options: { color: x.level === 'na' ? GREY : LVC[lvl], bold: x.level !== 'na', fontSize: x.level === 'na' && x.metric === 'rate' && x.failC ? Math.max(7.5, fs - 2) : fs } };
-          return { text: x.level === 'na' && !(x.metric === 'rate' && x.failC) ? [{ text: '—', options: { color: GREY, fontSize: fs } }] : nInHead ? [main] : [{ ...main, options: { ...main.options, breakLine: true } }, { text: `${x.n}pcs`, options: { color: '7F7F7F', fontSize: Math.max(7.5, fs - 2.5) } }], options: { align: 'center', fontFace: 'Arial', fill, valign: 'middle' } };
+          return { text: x.level === 'na' && !(x.metric === 'rate' && x.failC) ? [{ text: '—', options: { color: GREY, fontSize: fs } }] : nInHead ? [main] : [{ ...main, options: { ...main.options, breakLine: true } }, { text: `${x.n}${nUnit()}`, options: { color: '7F7F7F', fontSize: Math.max(7.5, fs - 2.5) } }], options: { align: 'center', fontFace: 'Arial', fill, valign: 'middle' } };
         }))]);
       }
       return rows;
@@ -2011,10 +2048,10 @@ body{background:#f4f6f9}.report{background:#fff;border:1px solid #e3e7ee;border-
       const s = frame(`Summary 排排站：${c.cips.join('、')} vs ${c.baseline}`);
       const runs = [];
       for (const m of mods) { const its = sortLayer(r.items.filter((i) => i.kind === m)); runs.push([{ t: `${MOD[m]}　` }, { t: `${its.length} item × ${r.groups.length} 組`, c: BLUE }, { t: `　${its.map((i) => short(i.name)).slice(0, 12).join('、')}${its.length > 12 ? '…' : ''}` }]); }
-      runs.push([{ t: '條件　' }, { t: `${c.baseline} BSL ${r.nWafer[c.baseline] || 0} 片`, c: cipHex(c.baseline) }, ...c.cips.map((p) => ({ t: `　${p} ${r.nWafer[p] || 0} 片`, c: cipHex(p) }))]);
+      runs.push([{ t: '條件　' }, { t: `${c.baseline} BSL ${r.nWafer[c.baseline] || 0} ${nWord()}`, c: cipHex(c.baseline) }, ...c.cips.map((p) => ({ t: `　${p} ${r.nWafer[p] || 0} ${nWord()}`, c: cipHex(p) })), ...(nWord() === '點' ? [{ t: '　（by Site value：每個量測點一個值）' }] : [])]);
       if (c.groupCol) runs.push([{ t: `${c.groupCol}　` }, { t: r.groups.join('、'), c: BLUE }]);
       runs.push([{ t: '頁序　' }, { t: mods.map((m) => `${MOD[m]} 點燈表 → trend 排排站 → quantile 排排站`).join('；'), c: BLUE }]);
-      runs.push([{ t: '每列　' }, { t: '項目｜trend：BSL mean、CIP mean（括號 = 片數）｜K-shift（σ）', c: BLUE }, { t: '；quantile：x = 量測值、y = 常態分位（機率），每條件一條線' }]);
+      runs.push([{ t: '每列　' }, { t: `項目｜trend：BSL mean、CIP mean（括號 = ${nWord()}數）｜K-shift（σ）`, c: BLUE }, { t: '；quantile：x = 量測值、y = 常態分位（機率），每條件一條線' }]);
       bullets(s, runs, 1.3, 4.5);
     }
     // ---- per module: lights table page(s) → trend stack → quantile stack
@@ -2065,7 +2102,7 @@ body{background:#f4f6f9}.report{background:#fff;border:1px solid #e3e7ee;border-
     const tick = () => busy(`產生 PPT 圖表 ${++done} / ${total}…`);
     for (const m of mods) total += Math.min(12, r.findings[m].length) * 2 + r.items.filter((i) => i.kind === m).length * r.groups.length;
     if (!S.pptDetail) S.pptDetail = 'auto';
-    const pcs = (n) => `${n}pcs`;
+    const pcs = (n) => `${n}${nUnit()}`;
     const tb = (s, t, o) => s.addText(t, { fontFace: FONT, margin: 0, valign: 'top', ...o });
     const frame = (title) => {
       const s = pptx.addSlide(); page++;
@@ -2126,7 +2163,7 @@ body{background:#f4f6f9}.report{background:#fff;border:1px solid #e3e7ee;border-
         items.push(runs);
       }
       bullets(s, items, 1.1, 3.6);
-      section(s, '條件與顏色', 0.6, 5.0, 6);
+      section(s, nWord() === '點' ? '條件與顏色（by Site value，括號為量測點數）' : '條件與顏色', 0.6, 5.0, 6);
       kTable(s, 0.6, 5.4, [{ name: c.baseline, val: `BSL (${cipN(c.baseline)})`, color: cipHex(c.baseline) }, ...c.cips.map((p) => ({ name: p, val: `CIP (${cipN(p)})`, color: cipHex(p) }))], 2.6, 11, Math.min(0.27, 1.6 / (c.cips.length + 1)));
     }
     for (const m of mods) {

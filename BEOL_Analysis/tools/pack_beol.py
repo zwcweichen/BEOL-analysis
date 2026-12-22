@@ -39,6 +39,8 @@ FILES = {
     "desktop/beol_desktop/data.py": "desktop/beol_desktop/data.py",
     "desktop/beol_desktop/xlsx_stream.py": "desktop/beol_desktop/xlsx_stream.py",
     "desktop/tests/widefile.py": "desktop/tests/widefile.py",
+    "desktop/tests/site_audit.py": "desktop/tests/site_audit.py",
+    "sample_data/gen_site_long.py": "sample_data/gen_site_long.py",
     "tools/pack_desktop.py": "tools/pack_desktop.py",
     "desktop/beol_desktop/build.py": "desktop/beol_desktop/build.py",
     "desktop/beol_desktop/server.py": "desktop/beol_desktop/server.py",

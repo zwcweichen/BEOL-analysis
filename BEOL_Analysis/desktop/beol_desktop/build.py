@@ -10,6 +10,7 @@ import re
 import numpy as np
 from .data import RawSheet, NUM_RE, ms_of
 
+SITE_CELLS_MAX = 12_000_000   # wafer × site table offered for "by Site value" up to this many cells (points × items)
 SITE_ROWS_MAX = 150_000   # above this a by-site wide table is averaged per wafer in Python (σ within wafer is kept)
 NAN = float("nan")
 
@@ -115,6 +116,11 @@ def txt_col(col) -> np.ndarray:
 def typed(raw: RawSheet, c: dict):
     col = raw.cols[c["idx"]] if c["idx"] < len(raw.cols) else [None] * raw.nrows
     return num_col(col) if c["type"] == "number" else dt_col(col) if c["type"] == "datetime" else txt_col(col)
+
+
+def _natkey(s):
+    """natural order: 'S2' < 'S10', numbers before text (mirror of E.natCmp for site ids)"""
+    return [(0, float(p)) if p.replace(".", "", 1).isdigit() else (1, p.lower()) for p in re.findall(r"\d+\.?\d*|\D+", str(s))]
 
 
 # ---------------------------------------------------------------- group helpers
@@ -300,6 +306,7 @@ def build_long(raw: RawSheet, d: dict) -> dict:
         item = col(b["item"], as_text=True)
         keep = np.flatnonzero(wafer_ok & notnull(item))
         station = coalesce(col(b["station"], True), col(shared["station"], True))
+        has_station = notnull(station) if station is not None else np.zeros(n, dtype=bool)
         station = np.full(n, b["name"], dtype=object) if station is None else np.where(notnull(station), station, b["name"]).astype(object)
         time = coalesce(col(b["time"]) if b["time"] and b["time"]["type"] == "datetime" else None, col(shared["time"]) if shared["time"] and shared["time"]["type"] == "datetime" else None)
         lot = coalesce(col(b["lot"], True), col(shared["lot"], True))
@@ -308,7 +315,7 @@ def build_long(raw: RawSheet, d: dict) -> dict:
         p = {
             "_r": keep, "_b": np.full(len(keep), bi, dtype=np.int64),
             "wafer": wafer[keep], "lot": (lot if lot is not None else obj_none())[keep], "block": np.full(len(keep), b["name"], dtype=object),
-            "station": station[keep], "time": (time if time is not None else f_nan())[keep], "item": item[keep],
+            "station": station[keep], "has_station": has_station[keep], "time": (time if time is not None else f_nan())[keep], "item": item[keep],
             "site": (col(b["site"], True) if b["site"] else obj_none())[keep], "raw": val[keep],
             "lsl": numf(b["lsl"])[keep], "target": numf(b["target"])[keep], "usl": numf(b["usl"])[keep],
             "unit": (col(b["unit"], True) if b["unit"] else obj_none())[keep],
@@ -324,13 +331,28 @@ def build_long(raw: RawSheet, d: dict) -> dict:
 
     # item name collisions across blocks → "block:item"
     icodes, inames = factorize(tidy["item"].tolist())
+    multi_blocks = np.zeros(len(inames), dtype=bool)
     if len(blocks) > 1:
         pairs = np.unique(icodes * len(blocks) + tidy["_b"])
         nb = np.bincount(pairs // len(blocks), minlength=len(inames))
         if (nb > 1).any():
+            multi_blocks = nb > 1
             multi = nb[icodes] > 1
             it = tidy["item"].copy()
             it[multi] = [f"{b}:{i}" for b, i in zip(tidy["block"][multi], tidy["item"][multi])]
+            tidy["item"] = it
+            icodes, inames = factorize(it.tolist())
+    # the same Item Name measured at more than one Step / Station is one item per step (mirror of transform.js v3.18)
+    if tidy["has_station"].any():
+        hs = np.flatnonzero(tidy["has_station"])
+        stc, stn = factorize([str(x) for x in tidy["station"][hs]])
+        kb = icodes[hs]      # after the block prefix an item name already belongs to one block
+        pairs = np.unique(kb * len(stn) + stc)
+        ns = np.bincount(pairs // len(stn), minlength=len(inames))
+        if (ns > 1).any():
+            sel = hs[ns[icodes[hs]] > 1]
+            it = tidy["item"].copy()
+            it[sel] = [f"{i} @ {st}" for st, i in zip(tidy["station"][sel], tidy["item"][sel])]
             tidy["item"] = it
             icodes, inames = factorize(it.tolist())
     I = len(inames)
@@ -427,9 +449,36 @@ def build_long(raw: RawSheet, d: dict) -> dict:
     S[uk2] = sd
     S = S.reshape(W, I)
     wiw = {inames[i]: enc(S[:, i], "number") for i in range(I) if not np.all(np.isnan(S[:, i]))}
-    info = {"invalid": invalid, "nSite": N, "nRowsRaw": N, "collapsed": True, "waferCol": "Wafer ID",
+    # wafer × site table for "by Site value" (v3.18): the wafer's own columns + every item's value at that site
+    ds_site, site_note = None, ""
+    order = sorted(range(len(snames)), key=lambda j: _natkey(snames[j]))
+    rank = np.empty(len(snames), dtype=np.int64)
+    rank[order] = np.arange(len(snames))
+    ws = wcodes[last] * len(snames) + rank[scodes[len(ok) - 1 - ridx]]
+    uws, winv = np.unique(ws, return_inverse=True)
+    K2 = len(uws)
+    if K2 / max(1, W) > 1.5:
+        if K2 * I > SITE_CELLS_MAX:
+            site_note = f"by Site value 未提供：{K2:,} 個量測點 × {I:,} 個 item 超過上限"
+        else:
+            Ms = np.full(K2 * I, np.nan)
+            Ms[winv * I + icodes[last]] = value[last]
+            Ms = Ms.reshape(K2, I)
+            wi = uws // len(snames)
+            item_set = set(inames)
+            scols = [c for c in wcols if c["name"] not in item_set and not c.get("count")]
+            sdata = {c["name"]: data[c["name"]][wi] for c in scols}
+            sn = np.array([None if snames[j] == "null" else snames[j] for j in order], dtype=object)
+            sdata["Site"] = sn[uws % len(snames)]
+            scols = scols + [{"name": "Site", "type": "text", "role": "site"}]
+            for i, name in enumerate(inames):
+                sdata[name] = Ms[:, i].copy()
+                scols.append({"name": name, "type": "number", "role": "measure", "agg": item_agg[i], "block": item_block[i]})
+            ds_site = _payload(d.get("name", "data") + " · by site", "site", sdata, scols, K2)
+            del Ms
+    info = {"invalid": invalid, "nSite": N, "nRowsRaw": N, "collapsed": True, "waferCol": "Wafer ID", "siteNote": site_note,
             "specItems": sum(1 for s in specs.values() if s["lsl"] is not None or s["usl"] is not None or s["target"] is not None)}
-    return {"format": "long", "ds": _payload(d.get("name", "data") + " · by wafer", "wafer", data, wcols, W), "wiw": wiw, "wiwKey": "Wafer ID", "specs": specs, "info": info}
+    return {"format": "long", "ds": _payload(d.get("name", "data") + " · by wafer", "wafer", data, wcols, W), "dsSite": ds_site, "wiw": wiw, "wiwKey": "Wafer ID", "specs": specs, "info": info}
 
 
 class NotLong(ValueError):

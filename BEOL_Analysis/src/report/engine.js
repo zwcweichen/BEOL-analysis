@@ -27,7 +27,43 @@
     const { datasets } = App.transform.buildDatasets(src);
     const ds = datasets.find((d) => d.kind === 'wafer') || datasets[0];
     const siteDs = src.format === 'long' ? datasets.filter((d) => d.kind === 'site' && !/tidy/.test(d.name)) : [];
-    return { src, ds, siteDs };
+    return { src, ds, siteDs, dsSite: src.format === 'long' ? E.siteTable(ds, siteDs) : null };
+  };
+  /** v3.18 long data → one table with a row per (wafer, site): the wafer's own columns (lot, condition, dates…) + every item's value at that site.
+   *  This is what "by Site value" analyses; null when no item has more than one site per wafer. */
+  E.siteTable = (ds, siteDs, waferCol = 'Wafer ID') => {
+    if (!ds || !siteDs || !siteDs.length) return null;
+    const skip = new Set(['Wafer ID', 'Lot ID', 'Site', 'X', 'Y', 'R (mm)', 'Time']);
+    const items = [], seen = new Set(), meta = new Map(ds.columns.map((c) => [c.name, c]));
+    for (const d of siteDs) for (const c of d.columns) if (c.role === 'measure' && !skip.has(c.name) && meta.has(c.name) && !seen.has(c.name)) { seen.add(c.name); items.push(c.name); }
+    if (!items.length) return null;
+    const wcols = ds.columns.filter((c) => !seen.has(c.name) && !c.count);
+    const widx = new Map(ds.rows.map((r, i) => [r[waferCol], i]));
+    const G = new Map();
+    let hasXY = false;
+    for (const d of siteDs) {
+      const its = d.columns.filter((c) => seen.has(c.name)).map((c) => c.name);
+      for (const r of d.rows) {
+        const w = r['Wafer ID'], wi = widx.get(w); if (wi == null) continue;
+        const k = `${wi}\u0001${r.Site}`;
+        let o = G.get(k);
+        if (!o) {
+          o = {}; const wr = ds.rows[wi];
+          for (const c of wcols) o[c.name] = wr[c.name];
+          o.Site = r.Site == null ? null : String(r.Site); o.X = null; o.Y = null; o.__w = wi;
+          for (const it of items) o[it] = null;
+          G.set(k, o);
+        }
+        if (o.X == null && r.X != null && r.Y != null) { o.X = r.X; o.Y = r.Y; hasXY = true; }
+        for (const it of its) if (r[it] != null) o[it] = r[it];
+      }
+    }
+    const rows = [...G.values()].sort((a, b) => a.__w - b.__w || E.natCmp(a.Site ?? '', b.Site ?? ''));
+    if (rows.length / Math.max(1, ds.rows.length) <= 1.5) return null;     // one site per wafer: nothing to switch to
+    rows.forEach((o) => { delete o.__w; if (!hasXY) { delete o.X; delete o.Y; } });
+    const columns = [...wcols, { name: 'Site', type: 'text', role: 'site' }, ...(hasXY ? [{ name: 'X', type: 'number', role: 'x' }, { name: 'Y', type: 'number', role: 'y' }] : []),
+      ...items.map((n) => ({ ...meta.get(n) }))];
+    return { id: App.uid('ds'), name: `${ds.name.replace(/ · by wafer$/, '')} · by site`, kind: 'site', sourceId: ds.sourceId, columns, rows };
   };
 
   E.dupRatio = (ds, waferCol) => {

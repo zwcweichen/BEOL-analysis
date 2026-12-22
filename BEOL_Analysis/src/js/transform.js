@@ -64,7 +64,19 @@
       const it = r[b.item]; if (it == null) continue;
       (itemBlocks[it] = itemBlocks[it] || new Set()).add(b.name);
     }
-    const key = (b, it) => (itemBlocks[it] && itemBlocks[it].size > 1 ? `${b.name}:${it}` : String(it));
+    // v3.18: the same Item Name measured at more than one Step / Station (IM_THK_CU after CMP and again after the next layer) is one item per step,
+    // otherwise both steps would be averaged together. Only when a station column exists and the item really occurs at ≥ 2 stations.
+    const itemStations = {};
+    for (const r of rows) for (const b of blocks) {
+      const it = r[b.item]; if (it == null) continue;
+      const st = (b.station >= 0 ? r[b.station] : null) ?? (shared.station >= 0 ? r[shared.station] : null); if (st == null) continue;
+      (itemStations[`${b.name}\u0001${it}`] = itemStations[`${b.name}\u0001${it}`] || new Set()).add(String(st));
+    }
+    const key = (b, it, st) => {
+      const base = itemBlocks[it] && itemBlocks[it].size > 1 ? `${b.name}:${it}` : String(it);
+      const ss = itemStations[`${b.name}\u0001${it}`];
+      return ss && ss.size > 1 && st != null ? `${base} @ ${st}` : base;   // item first: it stays readable when the name is cut short
+    };
 
     const g = (r, i) => (i >= 0 ? r[i] : null);
     const siteRows = [];
@@ -78,7 +90,7 @@
         let v = g(r, b.value);
         const bad = isInvalid(v);
         if (bad) { info.invalid++; }
-        const item = key(b, it);
+        const item = key(b, it, g(r, b.station) ?? g(r, shared.station));
         const rec = {
           'Wafer ID': wafer,
           'Lot ID': g(r, b.lot) ?? g(r, shared.lot),

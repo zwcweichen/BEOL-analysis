@@ -40,9 +40,13 @@ python build_desktop.py --onefile  # dist\BEOL_Analysis.exe（單檔，啟動較
 
 xlsx 工作表超過 1,500 萬格（列 × 欄）且超過 200 欄時，會先掃描欄位並跳出「選擇要載入的欄位」：預設勾選 Wafer／Lot、數值與時間欄，比較欄（condition）請用搜尋找出來勾選。只有勾選的欄會被讀進來，之後可在設定頁按「重新選擇欄位」。選擇會依檔名記住。
 
+## by Site value（長表）
+
+一列一個量測點的長表（`Wafer ID … Item Name, Item Value by Site, Site ID`）匯入後，可在設定頁、戰報列或 Trend 頁切換 **by Wafer／by Site**；匯出的 PPT 跟著目前的設定。同一個 Item Name 在多個 Step 量測時，會分成 `ITEM @ STEP` 多個 item。
+
 ## 目前的限制（大檔路徑）
 
-- 「by Site value」粒度與徑向分布圖不可用（介面只拿到 wafer 層級）。
+- 寬表（每列一個 site、item 是欄）超過 15 萬列時先彙整成每片一列，不能切 by Site；長表可以（量測點 × item 不超過 1,200 萬格）。徑向分布圖在大檔路徑仍不可用。
 - 「連結資料」的第二個檔案仍由瀏覽器讀取，適合小檔（機台履歷等）。
 - 100 萬列 × 30 欄的 xlsx 約需 2.4 GB 記憶體、30 多秒。
 
@@ -55,4 +59,5 @@ xlsx 工作表超過 1,500 萬格（列 × 欄）且超過 200 欄時，會先�
 ```
 python tests/parity.py                 # JS 路徑 vs Python 路徑逐格比對（需要 playwright）
 python tests/bigfile.py <檔案> --pick   # 大檔端到端
+python tests/site_audit.py [檔案]       # by Site value 稽核（預設用 sample_data/variants/S_site_long.xlsx）
 ```

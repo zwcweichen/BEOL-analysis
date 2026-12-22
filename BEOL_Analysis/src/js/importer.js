@@ -93,7 +93,7 @@
     x: /site\s*[_-]?x$|die\s*[_-]?x$|^x$|(^|[\s_-])x\s*\(|座標\s*x/i,
     y: /site\s*[_-]?y$|die\s*[_-]?y$|^y$|(^|[\s_-])y\s*\(|座標\s*y/i,
     item: /item\s*[_-]?name|param(eter)?\s*[_-]?name|^item$|^parameter$|測項/i,
-    value: /value$|^val$|量測值|site\s*value/i,
+    value: /value$|^val$|量測值|site\s*value|value\s*by\s*site/i,   // v3.18: JMP / EDA long tables name it "Item Value by Site"
     site: /site\s*[_-]?id$|^site$|\ssite$|^site\s*no|點位/i,
     time: /時間|time|date|日期/i,
     station: /站點|station|^step|operation|^oper/i,

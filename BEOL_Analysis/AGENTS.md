@@ -1,7 +1,7 @@
 # BEOL_Analysis：Agent 接手文件
 
 > 給接手的 AI agent（或工程師）閱讀。讀完這份就能繼續開發，不必回頭看對話紀錄。
-> 版本：BEOL 分析戰報 **v3.17**（2026-12-11，新增桌面版 `desktop/`，見 0.2；v3.16 點燈表可依 metal layer 排序）。P1、P2 完成；**P3 結案回饋暫緩**（使用者決定）。主線：分析與戰報產出、使用者只提供資料的體驗。
+> 版本：BEOL 分析戰報 **v3.18**（2026-12-11，新增桌面版 `desktop/`，見 0.2；v3.16 點燈表可依 metal layer 排序）。P1、P2 完成；**P3 結案回饋暫緩**（使用者決定）。主線：分析與戰報產出、使用者只提供資料的體驗。
 
 ---
 
@@ -110,6 +110,15 @@ A 開發／製程整合主管 → B 使用者模擬（每版產 1～2 份**新**
 - **啟動畫面（v0.3.2）**：使用者回報單檔 exe 開啟要幾十秒（onefile 每次先解壓，加上防毒掃描）且期間沒有任何畫面。`make_BEOL_Desktop.py` 在 Windows 且 Python 有 Tcl/Tk 時加 `--splash splash.png`（PyInstaller bootloader 一啟動就顯示），`app.py` 在視窗 `shown` 事件呼叫 `pyi_splash.close()`；含 splash 打包失敗會自動改為不含再打一次；`--no-splash` 可關閉。**Linux 容器沒有 tkinter，這段未能實測。**要啟動快請用 `--onedir`。
 - **點燈表依 metal layer 排序（v3.16，2026-12-11）**：點燈表標題列新增「依類別／依 layer」切換（`S.sortBy`，存 `rpt-sortby`）。`RU.metalLayer(name)`：M n → M n；**Via N → M(N+`RU.VIA_UP`)**（預設 +1，V10 歸 M11 layer）；TVn → TMn；沒有層別 → 「未分層」排最後。`rowGroups(items, view)` 是畫面與 PPT 點燈表共用的列順序（layer 內依類別順序 Rs → Rc → … 再依名稱）。層別篩選按鈕在 layer 模式下改列 metal layer（`lkey`），切換模式時清空篩選。Trend 矩陣的層別篩選共用同一個 key，但矩陣本身的排列尚未改成依 layer。原始系統欄名（`[DCOP]06635.300 VA10CUET_5~~…`）還解析不出層別，等使用者填 `feedback/欄名規則_回饋表.xlsx` 後做欄名解析器。
 - **層別模糊比對（v3.17，使用者給的規則）**：M1→M1、ME10→M10、MV5→M5、V5→M6、VA4→M5。`rules.js` 的 `R.LAYER_PREFIX` 是前綴表（TM、TV、METAL/MET/ME/M、MV、VIA/VA/V，各有 `tok`、`fam`、`up`），`R.layerInfo(name)` → `{tok, metal, raw}`；`R.layer`（token，如 V10）與 `R.metalLayer`（歸屬的 metal layer，如 M11）都由它導出。前綴必須是完整字首（前面不能是英數字），所以 `HM1`、`P4MTHK` 不會被當成層別；會先去掉 `[DCOP]` 與站點號碼再比對。**MV 不加一**（MV5 屬於 M5）。舊的「字中間的 M1／V1」後備比對保留在最後一順位。31 個欄名（含截圖中的 DCOP 原始欄名）測過。之後新增前綴只要改這張表。
+- **長表的 by Site value（v3.18，2026-12-23，使用者需求＋三角色內審）**：
+  - 資料型態：EDA／JMP 長表 `Wafer ID, FAB Name, Part ID, Step ID, Lot ID, Item Name, Item Value by Site, Site ID`（實例 106.8 萬列）。`importer.js` 的 value 樣式加 `value by site`；`Step ID` 是 station。
+  - **同名 item 跨 Step**：同一 block 內同名 item 出現在 ≥2 個 station → 命名 `ITEM @ STEP`（`transform.js` 的 `key(b, it, st)`；Python `build_long` 同規則）。不跨站的資料名稱不變。
+  - **site 層級資料表**：長表仍以每片一列的 wafer 表為主（`S.dsRaw`，median 聚合、#invalid 等行為不變），另建 `S.dsSite`（wafer × site，一列一個量測點，帶 wafer 表的 lot／condition／時間欄）。JS：`E.siteTable(ds, siteDs)`；Python：`build_long` 回傳 `dsSite`（> `SITE_CELLS_MAX` 1,200 萬格時不提供並提示）。`applyGrain()`：有 `dsSite` 時 by Site 用它、by Wafer 用 `dsRaw`；沒有時維持原本寬表的 `toWafer`。`syncSiteCols()` 把連結檔新增的欄位鏡射到 site 表。
+  - **切換位置**：設定頁（原有）、戰報列 `.r-ctrl`、Trend 控制列，都是同一個 `S.grain`（`setGrain()` → `applyGrain()` → `generate()`，停留原頁）。PPT 兩份都跟著目前粒度；by Site 時單位顯示 pts／點（`nUnit()`、`nWord()`）、戰報表頭「量測點數（by Site value）」。
+  - by Site 時不掃描也不套用「重複 wafer」（`bySite()`、`prepEff()`）。
+  - PPT 點燈表 item 欄寬依最長名稱（2.1～5.2 吋）。
+  - **驗證**：`desktop/tests/site_audit.py`（從原始檔獨立計算 K、N 與工具比對；JS／Python 的 site 表逐格比對；操作流程；PPT 文字）小檔 41/41；`sample_data/gen_site_long.py`（`--big` 產生 107 萬列）走 Python 路徑數值全過：匯入 16 s、切 by Site（40 萬點）10 s。parity 7/7。內審紀錄 9 列在 `docs/REVIEW_LOG.xlsx`（v3.18）。
+  - **未涵蓋**：Python 路徑的 site 表沒有 X／Y（徑向分布仍只有小檔）；by Site ＋ 連結檔沒有專門測試；大檔的 by Site PPT 匯出只測到開始（2.6 萬片要數分鐘，既有瓶頸）；原有三套 e2e 自 v3.15 起未重跑；Playwright `set_input_files` 傳 90 MB 會卡住（測試改走原生選檔路徑），實際拖放大檔未驗證。
 - **一鍵打包**：`make_BEOL_Desktop.py`（由 `tools/pack_desktop.py` 產生，內嵌 desktop 原始碼與 BEOL_Report.html）：寫出 `BEOL_Desktop_src/` → `python -m pip` 安裝缺少的套件 → PyInstaller（預設 `--onefile`）→ 啟動 exe；版本相同時直接啟動。改過 desktop/ 或 src/ 後要重跑 pack_desktop.py。2026-12-11 使用者在 Windows 確認視窗可開；選檔篩選字串不可含 `/`（pywebview 限制，已修）。
 - **產生器**：`tools/pack_beol.py` 的 FILES 已加入 `remote.js` 與 `desktop/`；`make_BEOL_Analysis*.py` 需在本機重跑 `python tools/pack_beol.py` 才會更新。
 
